@@ -56,6 +56,22 @@
         state: present
         update_cache: true
 
+    - name: Configure unattended-upgrades for automatic OS security updates
+      ansible.builtin.apt:
+        name:
+          - unattended-upgrades
+          - apt-listchanges
+        state: present
+
+    - name: Enable daily unattended security upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+        mode: "0644"
+
     - name: Ensure iscsid service is enabled and active
       ansible.builtin.systemd:
         name: iscsid
