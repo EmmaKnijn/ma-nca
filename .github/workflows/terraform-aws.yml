@@ -1,0 +1,92 @@
+name: 'Terraform AWS (SOAR)'
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'innovatech/aws/**'
+      - '.github/workflows/terraform-aws.yml'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'innovatech/aws/**'
+      - '.github/workflows/terraform-aws.yml'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner to execute workflow on'
+        required: true
+        default: 'arc-runner-set'
+        type: choice
+        options:
+          - 'arc-runner-set'
+          - 'ubuntu-latest'
+      auto_apply:
+        description: 'Automatically apply changes (workflow_dispatch only)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # Needed for AWS OIDC federation if configured
+
+jobs:
+  validate-and-plan:
+    name: 'Validate, Plan & Deploy'
+    runs-on: ${{ inputs.runner || 'arc-runner-set' }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: innovatech/aws
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python for Lambda verification
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify Lambda Python syntax
+        run: |
+          python3 -m py_compile soar/metrics.py soar/ingest.py soar/notify.py soar/store.py
+          echo "All Lambda handlers compiled successfully."
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.5'
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ secrets.AWS_REGION || 'eu-central-1' }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          role-session-name: GitHubActions-TerraformAWS
+        continue-on-error: true # Allows format & validation checks to run even in offline/fork test environments
+
+      - name: Terraform Format Check
+        run: terraform fmt -check
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: |
+          terraform plan -input=false \
+            -var "notification_email=${{ secrets.NOTIFICATION_EMAIL || '584909@student.fontys.nl' }}" \
+            -var "aws_profile=null"
+
+      - name: Terraform Apply
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.auto_apply == true)
+        run: |
+          terraform apply -auto-approve -input=false \
+            -var "notification_email=${{ secrets.NOTIFICATION_EMAIL || '584909@student.fontys.nl' }}" \
+            -var "aws_profile=null"

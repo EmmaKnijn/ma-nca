@@ -1,0 +1,29 @@
+# Terraform local state and files
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+.terraform/
+.terraform.lock.hcl
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Lambda build packages
+*.zip
+soar_lambda.zip
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Secrets and environment
+.env
+*.secret
+*secret*.yaml
+blocked_ips.json

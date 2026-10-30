@@ -1,0 +1,85 @@
+name: 'Ansible Deployment'
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'innovatech/ansible/**'
+      - '.github/workflows/ansible-deployment.yml'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'innovatech/ansible/**'
+      - '.github/workflows/ansible-deployment.yml'
+  workflow_dispatch:
+    inputs:
+      playbook:
+        description: 'Playbook to execute'
+        required: true
+        default: 'site.yml'
+        type: choice
+        options:
+          - 'site.yml'
+          - 'update-nodes.yml'
+      check_mode:
+        description: 'Run playbook in dry-run mode (--check)'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ansible:
+    name: 'Ansible Configuration & Deployment'
+    # Must run on local runner in lab cluster to route to 192.168.106.x node network behind double NAT
+    runs-on: arc-runner-set
+    defaults:
+      run:
+        shell: bash
+        working-directory: innovatech/ansible
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Ansible & Collections
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install ansible
+          ansible-galaxy collection install community.general ansible.posix
+
+      - name: Validate Playbook Syntax
+        run: |
+          ansible-playbook --syntax-check -i inventory/hosts.yml site.yml
+          ansible-playbook --syntax-check -i inventory/hosts.yml update-nodes.yml
+          echo "All playbooks passed syntax check."
+
+      - name: Setup SSH Key
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.ANSIBLE_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+      - name: Execute Ansible Playbook (Dry-Run on PR)
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.check_mode == true)
+        run: |
+          PLAYBOOK="${{ inputs.playbook || 'site.yml' }}"
+          echo "Executing dry-run for ${PLAYBOOK}..."
+          ansible-playbook -i inventory/hosts.yml "${PLAYBOOK}" --check \
+            -e "k8s_token=${{ secrets.K8S_TOKEN || 'dryrun-token' }}" || true
+
+      - name: Execute Ansible Playbook (Live Deployment)
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.check_mode == false)
+        run: |
+          PLAYBOOK="${{ inputs.playbook || 'site.yml' }}"
+          echo "Deploying ${PLAYBOOK}..."
+          ansible-playbook -i inventory/hosts.yml "${PLAYBOOK}" \
+            -e "k8s_token=${{ secrets.K8S_TOKEN }}"
