@@ -1,0 +1,91 @@
+---
+# ==============================================================================
+# WireGuard Hybrid Tunnel & Static Routing Playbook
+# Innovatech CS2 - Hybrid AWS VPC & On-Premises Kubernetes
+# ==============================================================================
+
+# Play 1: Setup WireGuard Peer on Control Plane Node
+- name: Configure WireGuard Peer on Control Plane Node
+  hosts: control_plane
+  become: true
+  vars:
+    vpc_cidr: "10.50.0.0/16"
+    tunnel_lab_ip: "10.50.254.2"
+    tunnel_hub_ip: "10.50.254.1"
+    wireguard_port: 51820
+    wireguard_mtu: 1380
+    persistent_keepalive: 25
+  roles:
+    - wireguard_peer
+
+# Play 2: Configure Static Route on Worker Nodes to VPC CIDR via Control Plane
+- name: Configure Static Routing to AWS VPC on Worker Nodes
+  hosts: workers
+  become: true
+  vars:
+    vpc_cidr: "10.50.0.0/16"
+    control_plane_ip: "{{ hostvars[groups['control_plane'][0]]['ansible_host'] }}"
+  tasks:
+    - name: Apply static route immediately
+      ansible.builtin.command:
+        cmd: "ip route replace {{ vpc_cidr }} via {{ control_plane_ip }}"
+      changed_when: false
+
+    - name: Deploy systemd service to persist static route across reboots
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/vpc-route.service
+        content: |
+          [Unit]
+          Description=Static route to AWS VPC CIDR via WireGuard Peer Node
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/sbin/ip route replace {{ vpc_cidr }} via {{ control_plane_ip }}
+          ExecStop=/sbin/ip route del {{ vpc_cidr }} via {{ control_plane_ip }}
+
+          [Install]
+          WantedBy=multi-user.target
+        mode: "0644"
+      notify: Reload systemd daemon
+
+    - name: Enable and start vpc-route service
+      ansible.builtin.systemd:
+        name: vpc-route
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+# Play 3: Diagnostics & Reachability Verification
+- name: Verify WireGuard Status and Connectivity
+  hosts: control_plane
+  become: true
+  vars:
+    tunnel_hub_ip: "10.50.254.1"
+  tasks:
+    - name: Check WireGuard interface details
+      ansible.builtin.command:
+        cmd: wg show wg0
+      register: wg_status
+      changed_when: false
+
+    - name: Display WireGuard status
+      ansible.builtin.debug:
+        var: wg_status.stdout_lines
+
+    - name: Test ICMP ping to AWS WireGuard Hub Tunnel IP
+      ansible.builtin.command:
+        cmd: "ping -c 3 -W 3 {{ tunnel_hub_ip }}"
+      register: ping_test
+      changed_when: false
+      failed_when: false
+
+    - name: Display ping result
+      ansible.builtin.debug:
+        msg: "{{ 'AWS Hub reachable via tunnel!' if ping_test.rc == 0 else 'AWS Hub not reachable yet (check if Hub EC2 is running and security groups allow)' }}"

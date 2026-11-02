@@ -21,6 +21,7 @@ on:
         options:
           - 'site.yml'
           - 'update-nodes.yml'
+          - 'wireguard.yml'
       check_mode:
         description: 'Run playbook in dry-run mode (--check)'
         required: true
@@ -59,6 +60,7 @@ jobs:
         run: |
           ansible-playbook --syntax-check -i inventory/hosts.yml site.yml
           ansible-playbook --syntax-check -i inventory/hosts.yml update-nodes.yml
+          ansible-playbook --syntax-check -i inventory/hosts.yml wireguard.yml
           echo "All playbooks passed syntax check."
 
       - name: Setup SSH Key

@@ -19,7 +19,7 @@ data:
       };
 
       dnssec-validation auto;
-      validate-except { "innovatech.arpa"; };
+      validate-except { "innovatech.arpa"; "innovatech.internal"; };
 
       listen-on { any; };
       listen-on-v6 { any; };
@@ -42,6 +42,15 @@ data:
       type master;
       file "/etc/bind/zones/db.innovatech.arpa";
       notify no;
+    };
+
+    # Forward Route 53 private hosted zone to AWS VPC Resolver over WireGuard tunnel
+    zone "innovatech.internal" {
+      type forward;
+      forward only;
+      forwarders {
+        10.50.0.2;
+      };
     };
 
   db.innovatech.arpa: |
@@ -73,6 +82,9 @@ data:
     chat             IN  A   192.168.106.201
     chat             IN  A   192.168.106.202
     chat             IN  A   192.168.106.203
+
+    ; AWS Aurora PostgreSQL (Route 53 CNAME)
+    aurora           IN  CNAME db.innovatech.internal.
 
     ; Subdomain Wildcard
     *       IN      A       192.168.106.201

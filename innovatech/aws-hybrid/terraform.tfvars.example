@@ -1,0 +1,21 @@
+aws_region                      = "eu-central-1"
+aws_profile                     = "awsuser"
+environment                     = "lab"
+vpc_cidr                        = "10.50.0.0/16"
+public_subnet_cidr              = "10.50.1.0/24"
+private_subnet_a_cidr           = "10.50.10.0/24"
+private_subnet_b_cidr           = "10.50.11.0/24"
+lab_node_cidr                   = "192.168.106.0/24"
+tunnel_hub_ip                   = "10.50.254.1"
+tunnel_lab_ip                   = "10.50.254.2"
+wireguard_port                  = 51820
+wireguard_mtu                   = 1380
+lab_peer_public_key             = "" # e.g. "x1Y2...=" generated on ehv2-prod-k8s-0001
+aurora_engine_version           = "16.3"
+aurora_min_capacity             = 0.0
+aurora_max_capacity             = 1.0
+seconds_until_auto_pause        = 300
+deletion_protection             = true
+skip_final_snapshot             = false
+backup_retention_period         = 7
+enabled_cloudwatch_logs_exports = []

@@ -1,0 +1,11 @@
+# WireGuard Lab Peer Configuration (Innovatech Hybrid VPC)
+[Interface]
+Address = {{ tunnel_lab_ip }}/24
+PrivateKey = {{ wg_private_key }}
+MTU = {{ wireguard_mtu }}
+
+[Peer]
+PublicKey = {{ wireguard_hub_public_key }}
+Endpoint = {{ wireguard_hub_endpoint }}:{{ wireguard_port }}
+AllowedIPs = {{ vpc_cidr }}
+PersistentKeepalive = {{ persistent_keepalive }}

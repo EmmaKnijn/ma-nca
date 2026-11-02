@@ -11,6 +11,21 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
+*.tfplan
+
+# WireGuard keys and configs
+*.key
+*.priv
+*.pub
+wg*.conf
+*privatekey*
+
+# Database dumps and migration artifacts
+*.dump
+*.sql
+*.sql.gz
+*.Fc
+*.backup
 
 # Lambda build packages
 *.zip
@@ -27,3 +42,7 @@ __pycache__/
 *.secret
 *secret*.yaml
 blocked_ips.json
+*.pem
+*.id_rsa
+kubeconfig
+.chart-cache/

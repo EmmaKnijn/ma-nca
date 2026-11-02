@@ -1,13 +1,36 @@
-innovatech/lab/terraform.tfvars
-
-innovatech/lab/.terraform
-
+# Terraform
 *.tfstate
 *.tfstate.*
+*.tfvars
+*.tfvars.json
+.terraform/
+.terraform.lock.hcl
+*.tfplan
 
+# WireGuard keys and configs
+*.key
+*.priv
+*.pub
+wg*.conf
+*privatekey*
+
+# Database dumps
+*.dump
+*.sql
+*.sql.gz
+*.Fc
+*.backup
+
+# Kubernetes and secrets
 kubeconfig
-grafana-deployment-secret.yaml
-postgres-deployment-secret.yaml
-
-arc-runner-secret.yaml
+*secret*.yaml
+*.env
+*.pem
+*.id_rsa
 .chart-cache/
+
+# Cloud and temporary
+blocked_ips.json
+*.zip
+__pycache__/
+*.py[cod]

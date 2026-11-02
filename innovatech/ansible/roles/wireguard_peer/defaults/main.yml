@@ -1,0 +1,9 @@
+---
+tunnel_lab_ip: "10.50.254.2"
+tunnel_hub_ip: "10.50.254.1"
+wireguard_port: 51820
+wireguard_mtu: 1380
+vpc_cidr: "10.50.0.0/16"
+wireguard_hub_endpoint: ""
+wireguard_hub_public_key: ""
+persistent_keepalive: 25
