@@ -12,7 +12,7 @@ terraform {
   }
 
   backend "s3" {
-    bucket         = "innovatech-tfstate-eu-central-1"
+    bucket         = "innovatech-tfstate-505610409016-eu-central-1"
     key            = "aws-hybrid/terraform.tfstate"
     region         = "eu-central-1"
     dynamodb_table = "innovatech-tflock"
