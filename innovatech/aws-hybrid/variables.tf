@@ -79,7 +79,7 @@ variable "lab_peer_public_key" {
 variable "aurora_engine_version" {
   description = "PostgreSQL engine version for Aurora Serverless v2 (must support auto-pause, >= 16.3)"
   type        = string
-  default     = "16.3"
+  default     = "16.8"
 }
 
 variable "aurora_min_capacity" {
