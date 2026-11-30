@@ -280,8 +280,12 @@ def test_freeipa_client_failover_to_replica(monkeypatch):
             if "ipa1.example.internal" in url:
                 raise httpx.ConnectError("primary down")
             if url.endswith("/ipa/session/login_password"):
-                return httpx.Response(200)
-            return httpx.Response(200, json={"result": {"result": [{"cn": ["role-dev"], "description": ["Dev"]}]}, "error": None})
+                return httpx.Response(200, request=httpx.Request("POST", url))
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={"result": {"result": [{"cn": ["role-dev"], "description": ["Dev"]}]}, "error": None},
+            )
 
     monkeypatch.setattr(httpx, "Client", FakeHttpClient)
     ipa = FreeIPAClient(settings)

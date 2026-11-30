@@ -15,7 +15,7 @@ metadata:
 data:
   config.json: |
     {
-      "keycloakUrl": "https://keycloak.innovatech.arpa",
+      "keycloakUrl": "http://keycloak.innovatech.arpa",
       "keycloakRealm": "innovatech",
       "keycloakClientId": "hr-portal",
       "apiBaseUrl": ""
@@ -70,7 +70,7 @@ spec:
       containers:
         - name: backend
           image: ghcr.io/emmaknijn/ma-nca/hr-portal-backend:main
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8000
@@ -99,7 +99,7 @@ spec:
             - name: KEYCLOAK_INTERNAL_URL
               value: "http://keycloak.identity.svc.cluster.local:8080"
             - name: KEYCLOAK_PUBLIC_ISSUER
-              value: "https://keycloak.innovatech.arpa/realms/innovatech"
+              value: "http://keycloak.innovatech.arpa/realms/innovatech"
             - name: KEYCLOAK_REALM
               value: "innovatech"
             - name: KEYCLOAK_AUDIENCE
@@ -207,7 +207,7 @@ spec:
       containers:
         - name: frontend
           image: ghcr.io/emmaknijn/ma-nca/hr-portal-frontend:main
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

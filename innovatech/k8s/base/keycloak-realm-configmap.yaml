@@ -15,7 +15,7 @@ data:
       "realm": "innovatech",
       "displayName": "Innovatech Identity",
       "enabled": true,
-      "sslRequired": "external",
+      "sslRequired": "none",
       "registrationAllowed": false,
       "resetPasswordAllowed": false,
       "editUsernameAllowed": false,
