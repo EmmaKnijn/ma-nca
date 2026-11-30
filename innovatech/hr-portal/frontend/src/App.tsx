@@ -36,6 +36,7 @@ export function App() {
   // Onboard modal state
   const [showOnboard, setShowOnboard] = useState(false);
   const [onboardResult, setOnboardResult] = useState<EmployeeOnboardResult | null>(null);
+  const [copiedPw, setCopiedPw] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -113,6 +114,28 @@ export function App() {
 
   const toggleItem = (list: string[], value: string): string[] =>
     list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
+
+  const copyToClipboard = async (text: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedPw(true);
+      setTimeout(() => setCopiedPw(false), 2000);
+    } catch {
+      setError("Could not copy automatically — please select and copy the password manually.");
+    }
+  };
 
   const handleOnboardSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -485,11 +508,9 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() =>
-                      void navigator.clipboard.writeText(onboardResult.temporary_password)
-                    }
+                    onClick={() => void copyToClipboard(onboardResult.temporary_password)}
                   >
-                    Copy
+                    {copiedPw ? "Copied!" : "Copy"}
                   </button>
                 </div>
                 {onboardResult.workstation_dispatch && (
