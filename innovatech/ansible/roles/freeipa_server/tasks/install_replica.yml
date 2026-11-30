@@ -1,0 +1,82 @@
+---
+# ==============================================================================
+# Role: freeipa_server — Replica Server Installation (Unattended, Idempotent)
+# ==============================================================================
+- name: Verify required FreeIPA install secrets are provided for replica
+  ansible.builtin.assert:
+    that:
+      - freeipa_admin_password is defined and (freeipa_admin_password | length) >= 8
+      - freeipa_dm_password is defined and (freeipa_dm_password | length) >= 8
+    fail_msg: >-
+      Both freeipa_admin_password and freeipa_dm_password (>= 8 chars) must be
+      passed via CI secrets / extra-vars.
+    quiet: true
+  no_log: true
+
+- name: Check whether FreeIPA replica is already installed
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: freeipa_replica_conf
+
+- name: Point replica resolver at primary FreeIPA DNS before enrolment
+  ansible.builtin.copy:
+    dest: /etc/resolv.conf
+    content: |
+      search {{ freeipa_domain }}
+      nameserver {{ freeipa_primary_ip }}
+    mode: "0644"
+  when: not freeipa_replica_conf.stat.exists
+
+- name: Enrol replica host as FreeIPA client before promotion
+  ansible.builtin.command:
+    argv:
+      - ipa-client-install
+      - --unattended
+      - "--hostname={{ freeipa_replica_fqdn }}"
+      - "--domain={{ freeipa_domain }}"
+      - "--realm={{ freeipa_realm }}"
+      - "--server={{ freeipa_primary_fqdn }}"
+      - --principal=admin
+      - "--password={{ freeipa_admin_password }}"
+      - --no-ntp
+      - --force-join
+    creates: /etc/ipa/default.conf
+  when: not freeipa_replica_conf.stat.exists
+  no_log: true
+
+- name: Check whether replica Directory Server is already installed
+  ansible.builtin.stat:
+    path: "/etc/dirsrv/slapd-{{ freeipa_realm | replace('.', '-') }}/dse.ldif"
+  register: freeipa_replica_ds
+
+- name: Promote replica host to full FreeIPA server with integrated DNS
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'ipa-replica-install',
+          '--unattended',
+          '--setup-ca',
+          '--setup-dns',
+          '--no-reverse',
+          '--ip-address=' ~ freeipa_replica_ip,
+          '--principal=admin',
+          '--admin-password=' ~ freeipa_admin_password
+        ] + (freeipa_dns_forwarders | map('regex_replace', '^', '--forwarder=') | list)
+      }}
+    creates: "/etc/dirsrv/slapd-{{ freeipa_realm | replace('.', '-') }}/dse.ldif"
+  when: not freeipa_replica_ds.stat.exists
+  no_log: true
+
+- name: Ensure FreeIPA services are running on replica
+  ansible.builtin.command:
+    cmd: ipactl status
+  changed_when: false
+  failed_when: false
+  register: freeipa_replica_status
+
+- name: Start FreeIPA services on replica if stopped
+  ansible.builtin.command:
+    cmd: ipactl start
+  when: freeipa_replica_status.rc != 0
+  changed_when: true

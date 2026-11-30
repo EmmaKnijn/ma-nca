@@ -1,0 +1,173 @@
+---
+# ==============================================================================
+# Role: freeipa_identity — Groups, Policies, HBAC, and Per-Role Sudo (T3 / T7)
+# ==============================================================================
+- name: Verify FreeIPA admin password is provided
+  ansible.builtin.assert:
+    that:
+      - freeipa_admin_password is defined and (freeipa_admin_password | length) >= 8
+    fail_msg: "freeipa_admin_password must be passed via CI secrets / extra-vars."
+    quiet: true
+  no_log: true
+
+- name: Validate freeipa_roles schema (T7 — reject any role missing a group)
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and (item.name | string | length) > 0
+      - item.group is defined and (item.group | string | length) > 0
+      - item.group == ("role-" ~ item.name)
+      - item.sudo_commands is defined and (item.sudo_commands is sequence) and (item.sudo_commands is not string)
+    fail_msg: >-
+      Invalid role entry in freeipa_roles ({{ item }}): every role must define
+      non-empty 'name', 'group' matching 'role-<name>', and a 'sudo_commands' list.
+  loop: "{{ freeipa_roles }}"
+
+- name: Configure FreeIPA global settings (D6 OTP, D10 username length)
+  freeipa.ansible_freeipa.ipaconfig:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    maxusername: "{{ freeipa_max_username_length }}"
+    defaultshell: /bin/bash
+    user_auth_type: "{{ freeipa_default_user_auth_types }}"
+  no_log: true
+
+- name: Ensure core identity groups exist
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ item.name }}"
+    description: "{{ item.description }}"
+    state: present
+  loop: "{{ freeipa_core_groups }}"
+  no_log: true
+
+- name: Ensure per-role groups exist (role-<name>)
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ item.group }}"
+    description: "{{ item.description | default('Role group for ' ~ item.name) }}"
+    state: present
+  loop: "{{ freeipa_roles }}"
+  when: (freeipa_roles | length) > 0
+  no_log: true
+
+- name: Configure global password policy
+  freeipa.ansible_freeipa.ipapwpolicy:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    minlength: "{{ freeipa_pwpolicy_minlength }}"
+    minclasses: "{{ freeipa_pwpolicy_minclasses }}"
+    maxlife: "{{ freeipa_pwpolicy_maxlife }}"
+    history: "{{ freeipa_pwpolicy_history }}"
+    maxfail: "{{ freeipa_pwpolicy_maxfail }}"
+    failinterval: "{{ freeipa_pwpolicy_failinterval }}"
+    lockouttime: "{{ freeipa_pwpolicy_lockouttime }}"
+    state: present
+  no_log: true
+
+- name: Configure dedicated password policy for non-interactive service accounts
+  freeipa.ansible_freeipa.ipapwpolicy:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: service-accounts
+    priority: 10
+    minlength: 20
+    maxlife: 365
+    maxfail: 10
+    failinterval: 300
+    lockouttime: 600
+    state: present
+  no_log: true
+
+- name: Authenticate admin Kerberos ticket for krbtpolicy inspection
+  ansible.builtin.command:
+    argv:
+      - kinit
+      - admin
+    stdin: "{{ freeipa_admin_password }}"
+  changed_when: false
+  no_log: true
+
+- name: Inspect current global Kerberos ticket policy
+  ansible.builtin.command:
+    cmd: ipa krbtpolicy-show --raw
+  register: freeipa_krbtpolicy_current
+  changed_when: false
+
+- name: Apply global Kerberos ticket lifetime policy if changed
+  ansible.builtin.command:
+    argv:
+      - ipa
+      - krbtpolicy-mod
+      - "--maxlife={{ freeipa_krb_maxlife }}"
+      - "--maxrenew={{ freeipa_krb_maxrenew }}"
+  when: >-
+    ('krbmaxticketlife: ' ~ (freeipa_krb_maxlife | string)) not in freeipa_krbtpolicy_current.stdout
+    or ('krbmaxrenewableage: ' ~ (freeipa_krb_maxrenew | string)) not in freeipa_krbtpolicy_current.stdout
+  changed_when: true
+
+# HBAC order matters: ensure break-glass admins rule BEFORE disabling allow_all.
+- name: Ensure KDE display manager HBAC services exist for Fedora KDE graphical logins
+  freeipa.ansible_freeipa.ipahbacsvc:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ item.name }}"
+    description: "{{ item.description }}"
+    state: present
+  loop:
+    - name: sddm
+      description: "SDDM display manager (KDE Plasma workstations)"
+    - name: plasmalogin
+      description: "Plasma Login Manager (Fedora 45+ KDE Plasma workstations)"
+  no_log: true
+
+- name: Ensure break-glass admins HBAC rule exists before disabling allow_all
+  freeipa.ansible_freeipa.ipahbacrule:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: allow_admins_all
+    description: "Break-glass administrative access to all enrolled hosts"
+    group:
+      - admins
+    hostcategory: all
+    servicecategory: all
+    state: present
+  no_log: true
+
+- name: Ensure break-glass admins HBAC rule is enabled
+  freeipa.ansible_freeipa.ipahbacrule:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: allow_admins_all
+    state: enabled
+  no_log: true
+
+- name: Disable default allow_all HBAC rule
+  freeipa.ansible_freeipa.ipahbacrule:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: allow_all
+    state: disabled
+  no_log: true
+
+# Per-role sudo commands and rules (D8 — loops cleanly when freeipa_roles is [])
+- name: Ensure per-role sudo commands exist
+  freeipa.ansible_freeipa.ipasudocmd:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ item.1 }}"
+    state: present
+  loop: "{{ freeipa_roles | subelements('sudo_commands', skip_missing=True) }}"
+  when: (freeipa_roles | length) > 0
+  no_log: true
+
+- name: Ensure per-role sudo rules exist
+  freeipa.ansible_freeipa.ipasudorule:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "sudo-{{ item.name }}"
+    description: "Sudo permissions for role {{ item.name }} (managed in Git)"
+    group:
+      - "{{ item.group }}"
+    hostcategory: all
+    allow_sudocmd: "{{ item.sudo_commands }}"
+    state: present
+  loop: "{{ freeipa_roles }}"
+  when: (freeipa_roles | length) > 0 and (item.sudo_commands | length) > 0
+  no_log: true
+
+- name: Destroy temporary admin Kerberos ticket
+  ansible.builtin.command:
+    cmd: kdestroy -A
+  changed_when: false
+  failed_when: false

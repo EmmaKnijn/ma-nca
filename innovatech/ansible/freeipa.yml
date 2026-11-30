@@ -1,0 +1,82 @@
+---
+# ==============================================================================
+# FreeIPA Server Deployment, Replication & Identity Configuration (REQ-NCA-P3-01..13)
+# ==============================================================================
+# Inventory: innovatech/ansible/inventory/freeipa.yml (isolated from k8s hosts.yml)
+# Secrets  : Passed via CI secrets / -e extra-vars (never committed to Git):
+#              - freeipa_admin_password          (required)
+#              - freeipa_dm_password             (required for Plays 2-3)
+#              - freeipa_svc_portal_password     (optional on re-runs; required on create)
+#              - freeipa_svc_provisioner_password (optional on re-runs; required on create)
+#              - freeipa_keycloak_ldap_password  (optional on re-runs; required on create)
+# ==============================================================================
+
+# ==============================================================================
+# Play 1: Prepare FreeIPA Hosts (Primary + Replica)
+# ==============================================================================
+- name: Prepare FreeIPA hosts
+  hosts: freeipa
+  become: true
+  tags:
+    - prepare
+  tasks:
+    - name: Run FreeIPA host preparation tasks
+      ansible.builtin.include_role:
+        name: freeipa_server
+        tasks_from: prepare.yml
+
+# ==============================================================================
+# Play 2: Install Primary FreeIPA Server (Authoritative Integrated DNS)
+# ==============================================================================
+- name: Install primary FreeIPA server
+  hosts: freeipa_primary
+  become: true
+  tags:
+    - primary
+  tasks:
+    - name: Run primary FreeIPA server installation
+      ansible.builtin.include_role:
+        name: freeipa_server
+        tasks_from: install_primary.yml
+
+# ==============================================================================
+# Play 3: Install Replica FreeIPA Server
+# ==============================================================================
+- name: Install replica FreeIPA server
+  hosts: freeipa_replica
+  become: true
+  tags:
+    - replica
+  tasks:
+    - name: Run replica FreeIPA server installation
+      ansible.builtin.include_role:
+        name: freeipa_server
+        tasks_from: install_replica.yml
+
+# ==============================================================================
+# Play 4: Configure FreeIPA Identity Objects (Groups, Policies, HBAC, Sudo)
+# ==============================================================================
+- name: Configure FreeIPA identity objects
+  hosts: freeipa_primary
+  become: true
+  tags:
+    - identity
+  tasks:
+    - name: Run FreeIPA identity object configuration
+      ansible.builtin.include_role:
+        name: freeipa_identity
+        tasks_from: identity.yml
+
+# ==============================================================================
+# Play 5: Create Service Accounts and Read-Only LDAP Sysaccount
+# ==============================================================================
+- name: Create FreeIPA service accounts and sysaccount
+  hosts: freeipa_primary
+  become: true
+  tags:
+    - accounts
+  tasks:
+    - name: Run FreeIPA service account and sysaccount configuration
+      ansible.builtin.include_role:
+        name: freeipa_identity
+        tasks_from: accounts.yml

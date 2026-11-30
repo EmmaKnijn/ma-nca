@@ -1,0 +1,33 @@
+#cloud-config
+# ==============================================================================
+# FreeIPA Server Cloud-Init Template — Rocky Linux 9 (REQ-NCA-P3-01..13)
+# ==============================================================================
+hostname: ${hostname}
+fqdn: ${fqdn}
+prefer_fqdn_over_hostname: true
+# FreeIPA requires the FQDN to resolve to its static VLAN 106 IP, not 127.0.1.1.
+# Ansible manages /etc/hosts deterministically for both primary and replica.
+manage_etc_hosts: false
+
+package_update: true
+packages:
+  - chrony
+  - firewalld
+  - python3
+  - qemu-guest-agent
+
+users:
+  - name: user
+    plain_text_passwd: ${password}
+    lock_passwd: false
+    groups: [wheel]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${ssh_key}
+
+runcmd:
+  - hostnamectl set-hostname ${fqdn}
+  - systemctl enable --now qemu-guest-agent
+  - systemctl enable --now chronyd
+  - systemctl enable --now firewalld

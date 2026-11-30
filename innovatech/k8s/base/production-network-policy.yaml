@@ -3,7 +3,9 @@
 # Default-deny baseline, then explicit allows for each real traffic flow:
 #   - ingress-nginx (hostNetwork, node IPs 192.168.106.0/24) -> nginx-web:80
 #   - grafana (monitoring ns)                                 -> postgres-db:5432
+#   - keycloak (identity ns)                                  -> postgres-db:5432
 #   - anyone on the node subnet                                -> bind9-dns:53
+#   - bind9-dns                                                -> FreeIPA DNS (192.168.106.211/212):53
 #   - every pod in this namespace                              -> kube-system CoreDNS:53
 #
 # CAVEAT: ingress-nginx runs with hostNetwork: true, so its traffic leaves the
@@ -99,6 +101,31 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: allow-ingress-to-postgres-from-keycloak
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+              name: identity
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 5432
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: allow-ingress-to-bind9
   namespace: production
 spec:
@@ -115,6 +142,30 @@ spec:
             cidr: 192.168.106.0/24
         - ipBlock:
             cidr: 10.1.6.0/24
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-from-bind9-to-freeipa
+  namespace: production
+spec:
+  podSelector:
+    matchLabels:
+      app: bind9-dns
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.168.106.211/32
+        - ipBlock:
+            cidr: 192.168.106.212/32
       ports:
         - protocol: UDP
           port: 53

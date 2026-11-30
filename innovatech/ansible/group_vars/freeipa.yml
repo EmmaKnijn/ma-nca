@@ -1,0 +1,142 @@
+---
+# ==============================================================================
+# FreeIPA Non-Secret Configuration & Role Definitions (REQ-NCA-P3-01..13)
+# ==============================================================================
+# SECURITY: Never put passwords, tokens, keytabs, or private keys in this file.
+# All credentials must be passed at runtime via CI secrets / extra-vars.
+#
+# Per-role sudo/HBAC schema (T7 / D8 / FR-09):
+#   freeipa_roles is a list of role objects managed in Git via PR.
+#   Each entry MUST satisfy the following schema (enforced by assert in Play 4):
+#     - name: "<slug>"              # required, non-empty lowercase slug (e.g. "developer")
+#       group: "role-<slug>"        # required, must equal "role-" + name
+#       description: "<text>"       # optional, human-readable group description
+#       sudo_commands:              # required, list of absolute command paths (may be [])
+#         - "/usr/bin/systemctl restart app.service"
+#
+# Example (commented out — D8 starts with an empty list):
+#   freeipa_roles:
+#     - name: "developer"
+#       group: "role-developer"
+#       description: "Software engineering role group"
+#       sudo_commands:
+#         - "/usr/bin/docker"
+# ==============================================================================
+
+# Domain and Kerberos realm (D1 — cannot be changed after install)
+freeipa_domain: "ipa.innovatech.internal"
+freeipa_realm: "IPA.INNOVATECH.INTERNAL"
+
+# Server topology (D4 — VLAN 106)
+freeipa_primary_host: "ehv2-prod-ipa-0001"
+freeipa_primary_fqdn: "ehv2-prod-ipa-0001.ipa.innovatech.internal"
+freeipa_primary_ip: "192.168.106.211"
+
+freeipa_replica_host: "ehv2-prod-ipa-0002"
+freeipa_replica_fqdn: "ehv2-prod-ipa-0002.ipa.innovatech.internal"
+freeipa_replica_ip: "192.168.106.212"
+
+# Integrated authoritative DNS settings (D2)
+freeipa_dns_forwarders:
+  - "1.1.1.1"
+  - "8.8.8.8"
+freeipa_reverse_zone: "106.168.192.in-addr.arpa."
+
+# Employee working-environment network (D5) and login format (D10)
+freeipa_employee_network_cidr: "10.106.2.0/24"
+freeipa_login_prefix: "emp-"
+freeipa_max_username_length: 32
+
+# Host firewalld ports required on FreeIPA servers (Section 5.1)
+# Note: Restrict inbound access from non-lab networks on the MikroTik firewall.
+freeipa_firewall_ports:
+  - "53/tcp"
+  - "53/udp"
+  - "80/tcp"
+  - "88/tcp"
+  - "88/udp"
+  - "389/tcp"
+  - "443/tcp"
+  - "464/tcp"
+  - "464/udp"
+  - "636/tcp"
+
+# Second factor authentication (D6 — FreeIPA OTP for human users)
+# Service accounts (svc-portal, svc-provisioner) explicitly override userauth_type
+# to ["password"] so non-interactive API authentication (D11) is not blocked by OTP.
+freeipa_default_user_auth_types:
+  - "otp"
+
+# Password policy & Kerberos ticket lifetimes (FR-05, NFR-09)
+# REVIEW NOTE: Ticket lifetime defaults to FreeIPA's 24h (86400s). Because
+# offboarding revocation relies on short ticket lifetime, review and tighten
+# freeipa_krb_maxlife (e.g. 3600-14400) before production go-live.
+freeipa_krb_maxlife: 86400
+freeipa_krb_maxrenew: 604800
+
+freeipa_pwpolicy_minlength: 12
+freeipa_pwpolicy_minclasses: 3
+freeipa_pwpolicy_maxlife: 90
+freeipa_pwpolicy_history: 5
+freeipa_pwpolicy_maxfail: 5
+freeipa_pwpolicy_failinterval: 300
+freeipa_pwpolicy_lockouttime: 600
+
+# Non-interactive service accounts (svc-portal, svc-provisioner) need a future
+# Kerberos password expiration date so FreeIPA does not force interactive
+# password rotation on first API/CLI login. Rotate credentials periodically.
+freeipa_service_account_password_expiration: "2030-01-01 00:00:00"
+
+# Core identity groups (Section 4)
+freeipa_core_groups:
+  - name: "hr-staff"
+    description: "HR staff with standard HR Portal access"
+  - name: "hr-admin"
+    description: "HR administrators"
+  - name: "it-admin"
+    description: "IT administrators (mapped to Keycloak IT admin role)"
+  - name: "employees"
+    description: "All Innovatech employees"
+  - name: "service-accounts"
+    description: "Non-interactive service accounts (separate password policy, no OTP)"
+
+# Per-role groups and sudo rules (T7 / D8 — intentionally empty to start)
+freeipa_roles: []
+
+# ==============================================================================
+# Least-Privilege RBAC Definitions (NFR-03)
+# ==============================================================================
+# Verified against live Rocky Linux 9.6 FreeIPA (ehv2-prod-ipa-0001) via:
+#   ipa permission-find --sizelimit=0 --raw | grep "cn:" | sort
+# Play 5 also verifies every listed permission exists before binding privileges.
+# ==============================================================================
+freeipa_portal_custom_permission_name: "Portal Manage Employee Group Membership"
+freeipa_portal_custom_permission_targetfilter: "(|(cn=employees)(cn=role-*))"
+
+freeipa_portal_privilege_name: "Portal User and Employee Group Management"
+freeipa_portal_role_name: "svc-portal-role"
+# Note: Read User Standard/IPA/Addressbook/Membership have bindtype anonymous/all
+# and are granted automatically to authenticated users (FreeIPA forbids adding
+# bindtype=all permissions to a privilege).
+freeipa_portal_builtin_permissions:
+  - "System: Add Users"
+  - "System: Add User to default group"
+  - "System: Modify Users"
+  - "System: Remove Users"
+  - "System: Read UPG Definition"
+  - "System: Read User Kerberos Login Attributes"
+  - "System: Change User password"
+  - "System: Unlock User"
+
+freeipa_provisioner_privilege_name: "Provisioner Host and HBAC Management"
+freeipa_provisioner_role_name: "svc-provisioner-role"
+# Note: Read Hosts and Read HBAC Rules have bindtype=all (granted automatically).
+freeipa_provisioner_builtin_permissions:
+  - "System: Add Hosts"
+  - "System: Modify Hosts"
+  - "System: Remove Hosts"
+  - "System: Manage Host Enrollment Password"
+  - "System: Add HBAC Rule"
+  - "System: Modify HBAC Rule"
+  - "System: Delete HBAC Rule"
+  - "System: Manage HBAC Rule Membership"

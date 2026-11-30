@@ -14,7 +14,7 @@ resource "null_resource" "proxmox_snippets_dir" { # make sure the /var/lib/vz/sn
 
     ]
   }
-} 
+}
 
 resource "proxmox_virtual_environment_file" "k8s_node_config" {
   for_each = local.k8s_nodes
@@ -27,9 +27,9 @@ resource "proxmox_virtual_environment_file" "k8s_node_config" {
   source_raw {
     file_name = "${each.value.name}-init.yaml"
     data = templatefile("${path.module}/templates/k8s-node-init.yaml.tftpl", {
-      hostname   = each.value.name
-      password   = var.vm_user_password
-      ssh_key    = var.vm_user_ssh_key
+      hostname    = each.value.name
+      password    = var.vm_user_password
+      ssh_key     = var.vm_user_ssh_key
       k8s_version = local.k8s_version
     })
   }

@@ -1,0 +1,96 @@
+# NetworkPolicies for the `hr-portal` namespace.
+#
+# Default-deny baseline (Ingress + Egress) as required for every added namespace,
+# plus explicit egress flows required for identity integration:
+#   - every pod in `hr-portal`            -> kube-system CoreDNS:53
+#   - hr-portal-backend (`hr-portal` ns)  -> keycloak (`identity` ns):8080,8443
+#   - hr-portal-backend (`hr-portal` ns)  -> FreeIPA primary/replica (192.168.106.211/32, .212/32):443
+#
+# Portal frontend/backend ingress and database policies will be added when the
+# HR Portal workloads are implemented (out of scope for the FreeIPA spec).
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: hr-portal
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: hr-portal
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-from-hr-portal-to-keycloak
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+              name: identity
+          podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8443
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-from-hr-portal-to-freeipa
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        # FreeIPA primary (ehv2-prod-ipa-0001) and replica (ehv2-prod-ipa-0002)
+        - ipBlock:
+            cidr: 192.168.106.211/32
+        - ipBlock:
+            cidr: 192.168.106.212/32
+      ports:
+        - protocol: TCP
+          port: 443

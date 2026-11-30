@@ -1,0 +1,55 @@
+---
+# ==============================================================================
+# Role: freeipa_server — Primary Server Installation (Unattended, Idempotent)
+# ==============================================================================
+- name: Verify required FreeIPA install secrets are provided
+  ansible.builtin.assert:
+    that:
+      - freeipa_admin_password is defined and (freeipa_admin_password | length) >= 8
+      - freeipa_dm_password is defined and (freeipa_dm_password | length) >= 8
+    fail_msg: >-
+      Both freeipa_admin_password and freeipa_dm_password (>= 8 chars) must be
+      passed via CI secrets / extra-vars.
+    quiet: true
+  no_log: true
+
+- name: Check whether FreeIPA primary is already installed
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: freeipa_primary_conf
+
+- name: Install primary FreeIPA server with integrated authoritative DNS
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'ipa-server-install',
+          '--unattended',
+          '--hostname=' ~ freeipa_primary_fqdn,
+          '--domain=' ~ freeipa_domain,
+          '--realm=' ~ freeipa_realm,
+          '--ip-address=' ~ freeipa_primary_ip,
+          '--ds-password=' ~ freeipa_dm_password,
+          '--admin-password=' ~ freeipa_admin_password,
+          '--setup-dns',
+          '--auto-reverse',
+          '--no-ntp'
+        ] + (freeipa_dns_forwarders | map('regex_replace', '^', '--forwarder=') | list)
+      }}
+    creates: /etc/ipa/default.conf
+  when: not freeipa_primary_conf.stat.exists
+  no_log: true
+  register: freeipa_primary_install
+
+- name: Ensure FreeIPA services are running on primary
+  ansible.builtin.command:
+    cmd: ipactl status
+  changed_when: false
+  failed_when: false
+  register: freeipa_primary_status
+
+- name: Start FreeIPA services on primary if stopped
+  ansible.builtin.command:
+    cmd: ipactl start
+  when: freeipa_primary_status.rc != 0
+  changed_when: true

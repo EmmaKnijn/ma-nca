@@ -1,0 +1,55 @@
+---
+# ==============================================================================
+# Role: freeipa_server — Host Preparation (Rocky Linux 9)
+# ==============================================================================
+- name: Set FQDN hostname on FreeIPA server
+  ansible.builtin.hostname:
+    name: "{{ freeipa_fqdn }}"
+
+- name: Remove loopback 127.0.1.1 entry if present in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s+'
+    state: absent
+
+- name: Ensure FreeIPA primary and replica FQDNs exist in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: "^{{ item.ip | regex_escape }}\\s+"
+    line: "{{ item.ip }} {{ item.fqdn }} {{ item.short }}"
+    state: present
+  loop:
+    - ip: "{{ freeipa_primary_ip }}"
+      fqdn: "{{ freeipa_primary_fqdn }}"
+      short: "{{ freeipa_primary_host }}"
+    - ip: "{{ freeipa_replica_ip }}"
+      fqdn: "{{ freeipa_replica_fqdn }}"
+      short: "{{ freeipa_replica_host }}"
+
+- name: Install FreeIPA server, DNS, healthcheck, chrony, and firewalld packages
+  ansible.builtin.dnf:
+    name:
+      - chrony
+      - firewalld
+      - ipa-server
+      - ipa-server-dns
+      - ipa-healthcheck
+      - python3-ldap
+    state: present
+
+- name: Ensure chronyd and firewalld services are enabled and started
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - chronyd
+    - firewalld
+
+- name: Open required FreeIPA server ports in firewalld
+  ansible.posix.firewalld:
+    port: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ freeipa_firewall_ports }}"

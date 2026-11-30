@@ -21,6 +21,7 @@ on:
         options:
           - 'site.yml'
           - 'update-nodes.yml'
+          - 'freeipa.yml'
       check_mode:
         description: 'Run playbook in dry-run mode (--check)'
         required: true
@@ -53,12 +54,13 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           pip install ansible
-          ansible-galaxy collection install community.general ansible.posix
+          ansible-galaxy collection install -r requirements.yml
 
       - name: Validate Playbook Syntax
         run: |
           ansible-playbook --syntax-check -i inventory/hosts.yml site.yml
           ansible-playbook --syntax-check -i inventory/hosts.yml update-nodes.yml
+          ansible-playbook --syntax-check -i inventory/freeipa.yml freeipa.yml
           echo "All playbooks passed syntax check."
 
       - name: Setup SSH Key
@@ -70,16 +72,50 @@ jobs:
 
       - name: Execute Ansible Playbook (Dry-Run on PR)
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.check_mode == true)
+        env:
+          FREEIPA_ADMIN_PASSWORD: ${{ secrets.FREEIPA_ADMIN_PASSWORD }}
+          FREEIPA_DM_PASSWORD: ${{ secrets.FREEIPA_DM_PASSWORD }}
         run: |
           PLAYBOOK="${{ inputs.playbook || 'site.yml' }}"
           echo "Executing dry-run for ${PLAYBOOK}..."
-          ansible-playbook -i inventory/hosts.yml "${PLAYBOOK}" --check \
-            -e "k8s_token=${{ secrets.K8S_TOKEN || 'dryrun-token' }}" || true
+          if [ "${PLAYBOOK}" = "freeipa.yml" ]; then
+            ansible-playbook -i inventory/freeipa.yml freeipa.yml --check \
+              -e "freeipa_admin_password=${FREEIPA_ADMIN_PASSWORD:-dryrun-admin-password}" \
+              -e "freeipa_dm_password=${FREEIPA_DM_PASSWORD:-dryrun-dm-password}" || true
+          else
+            ansible-playbook -i inventory/hosts.yml "${PLAYBOOK}" --check \
+              -e "k8s_token=${{ secrets.K8S_TOKEN || 'dryrun-token' }}" || true
+          fi
 
-      - name: Execute Ansible Playbook (Live Deployment)
-        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.check_mode == false)
+      - name: Execute Ansible Playbook (Live Deployment — Kubernetes)
+        if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.check_mode == false && inputs.playbook != 'freeipa.yml')
         run: |
           PLAYBOOK="${{ inputs.playbook || 'site.yml' }}"
           echo "Deploying ${PLAYBOOK}..."
           ansible-playbook -i inventory/hosts.yml "${PLAYBOOK}" \
             -e "k8s_token=${{ secrets.K8S_TOKEN }}"
+
+      - name: Execute Ansible Playbook (Live Deployment — FreeIPA, manual dispatch only)
+        if: github.event_name == 'workflow_dispatch' && inputs.check_mode == false && inputs.playbook == 'freeipa.yml'
+        env:
+          FREEIPA_ADMIN_PASSWORD: ${{ secrets.FREEIPA_ADMIN_PASSWORD }}
+          FREEIPA_DM_PASSWORD: ${{ secrets.FREEIPA_DM_PASSWORD }}
+          FREEIPA_SVC_PORTAL_PASSWORD: ${{ secrets.FREEIPA_SVC_PORTAL_PASSWORD }}
+          FREEIPA_SVC_PROVISIONER_PASSWORD: ${{ secrets.FREEIPA_SVC_PROVISIONER_PASSWORD }}
+          FREEIPA_KEYCLOAK_LDAP_PASSWORD: ${{ secrets.FREEIPA_KEYCLOAK_LDAP_PASSWORD }}
+        run: |
+          echo "Deploying freeipa.yml..."
+          EXTRA_ARGS=(
+            -e "freeipa_admin_password=${FREEIPA_ADMIN_PASSWORD}"
+            -e "freeipa_dm_password=${FREEIPA_DM_PASSWORD}"
+          )
+          if [ -n "${FREEIPA_SVC_PORTAL_PASSWORD}" ]; then
+            EXTRA_ARGS+=(-e "freeipa_svc_portal_password=${FREEIPA_SVC_PORTAL_PASSWORD}")
+          fi
+          if [ -n "${FREEIPA_SVC_PROVISIONER_PASSWORD}" ]; then
+            EXTRA_ARGS+=(-e "freeipa_svc_provisioner_password=${FREEIPA_SVC_PROVISIONER_PASSWORD}")
+          fi
+          if [ -n "${FREEIPA_KEYCLOAK_LDAP_PASSWORD}" ]; then
+            EXTRA_ARGS+=(-e "freeipa_keycloak_ldap_password=${FREEIPA_KEYCLOAK_LDAP_PASSWORD}")
+          fi
+          ansible-playbook -i inventory/freeipa.yml freeipa.yml "${EXTRA_ARGS[@]}"
