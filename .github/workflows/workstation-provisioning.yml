@@ -65,6 +65,7 @@ jobs:
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.5'
+          terraform_wrapper: false
 
       - name: Write FreeIPA CA bundle for TLS verification
         run: |
