@@ -1,13 +1,21 @@
 # NetworkPolicies for the `hr-portal` namespace.
 #
-# Default-deny baseline (Ingress + Egress) as required for every added namespace,
-# plus explicit egress flows required for identity integration:
-#   - every pod in `hr-portal`            -> kube-system CoreDNS:53
-#   - hr-portal-backend (`hr-portal` ns)  -> keycloak (`identity` ns):8080,8443
-#   - hr-portal-backend (`hr-portal` ns)  -> FreeIPA primary/replica (192.168.106.211/32, .212/32):443
+# Default-deny baseline (Ingress + Egress), then explicit allows for each real flow:
+#   - every pod in `hr-portal`                                -> kube-system CoreDNS:53
+#   - ingress-nginx (hostNetwork, node IPs 192.168.106.0/24)  -> hr-portal-frontend:8080
+#   - ingress-nginx (hostNetwork, node IPs 192.168.106.0/24)  -> hr-portal-backend:8000
+#   - hr-portal-backend (`hr-portal` ns)                      -> hr-portal-db (`hr-portal` ns):5432
+#   - hr-portal-backend (`hr-portal` ns)                      -> keycloak (`identity` ns):8080,8443
+#   - hr-portal-backend (`hr-portal` ns)                      -> FreeIPA primary/replica (192.168.106.211/32, .212/32):443
+#   - hr-portal-backend (`hr-portal` ns)                      -> Public HTTPS (api.github.com):443 (non-RFC1918 only)
 #
-# Portal frontend/backend ingress and database policies will be added when the
-# HR Portal workloads are implemented (out of scope for the FreeIPA spec).
+# CAVEAT: ingress-nginx runs with hostNetwork: true, so its traffic leaves the
+# pod network entirely and arrives as if it came from the node's own IP. Most
+# CNIs (Calico/Cilium included, in their default modes) do NOT enforce
+# NetworkPolicy against hostNetwork-sourced traffic reliably - the ipBlock
+# rule below narrows *which node subnet* is allowed, but it is not a
+# substitute for restricting inbound access at the MikroTik firewall / node
+# host firewall. Treat this policy as defence-in-depth, not the sole control.
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -44,6 +52,90 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-hr-portal-frontend
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-frontend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # ingress-nginx-controller, hostNetwork - see caveat above
+        - ipBlock:
+            cidr: 192.168.106.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-hr-portal-backend
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # ingress-nginx-controller, hostNetwork - see caveat above
+        - ipBlock:
+            cidr: 192.168.106.0/24
+      ports:
+        - protocol: TCP
+          port: 8000
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-hr-portal-backend-to-db
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: hr-portal-db
+      ports:
+        - protocol: TCP
+          port: 5432
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-hr-portal-db
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: hr-portal-backend
+      ports:
+        - protocol: TCP
+          port: 5432
 
 ---
 apiVersion: networking.k8s.io/v1
@@ -91,6 +183,31 @@ spec:
             cidr: 192.168.106.211/32
         - ipBlock:
             cidr: 192.168.106.212/32
+      ports:
+        - protocol: TCP
+          port: 443
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-from-hr-portal-to-github-api
+  namespace: hr-portal
+spec:
+  podSelector:
+    matchLabels:
+      app: hr-portal-backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        # External HTTPS only (for api.github.com workflow_dispatch); blocks lateral RFC1918 egress
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
       ports:
         - protocol: TCP
           port: 443

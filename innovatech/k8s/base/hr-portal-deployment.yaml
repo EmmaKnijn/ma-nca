@@ -1,0 +1,239 @@
+# Innovatech HR Portal Backend (FastAPI) and Frontend (React SPA) in namespace `hr-portal`.
+#
+# Out-of-band Secrets required in namespace `hr-portal` before apply (never commit):
+#   - ghcr-pull-secret             (docker-registry secret if GHCR packages are private)
+#   - hr-portal-db-secret          (keys: username, password, database_url)
+#   - svc-portal-freeipa           (keys: username, password, ca.crt)
+#   - hr-portal-keycloak-admin     (key: client_secret for `portal-backend-admin`)
+#   - hr-portal-github-provisioner (optional; key: token with Actions workflow_dispatch scope)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hr-portal-frontend-config
+  namespace: hr-portal
+data:
+  config.json: |
+    {
+      "keycloakUrl": "https://keycloak.innovatech.arpa",
+      "keycloakRealm": "innovatech",
+      "keycloakClientId": "hr-portal",
+      "apiBaseUrl": ""
+    }
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hr-portal-backend
+  namespace: hr-portal
+  labels:
+    app: hr-portal-backend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+  selector:
+    app: hr-portal-backend
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hr-portal-backend
+  namespace: hr-portal
+  labels:
+    app: hr-portal-backend
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: hr-portal-backend
+  template:
+    metadata:
+      labels:
+        app: hr-portal-backend
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: backend
+          image: ghcr.io/emmaknijn/ma-nca/hr-portal-backend:main
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: hr-portal-db-secret
+                  key: database_url
+            - name: FREEIPA_SERVERS
+              value: "ehv2-prod-ipa-0001.ipa.innovatech.internal,ehv2-prod-ipa-0002.ipa.innovatech.internal"
+            - name: FREEIPA_DOMAIN
+              value: "ipa.innovatech.internal"
+            - name: FREEIPA_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: svc-portal-freeipa
+                  key: username
+            - name: FREEIPA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: svc-portal-freeipa
+                  key: password
+            - name: FREEIPA_CA_CERT
+              value: "/etc/ipa/ca.crt"
+            - name: KEYCLOAK_INTERNAL_URL
+              value: "http://keycloak.identity.svc.cluster.local:8080"
+            - name: KEYCLOAK_PUBLIC_ISSUER
+              value: "https://keycloak.innovatech.arpa/realms/innovatech"
+            - name: KEYCLOAK_REALM
+              value: "innovatech"
+            - name: KEYCLOAK_AUDIENCE
+              value: "hr-portal-backend"
+            - name: KEYCLOAK_ADMIN_CLIENT_ID
+              value: "portal-backend-admin"
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: hr-portal-keycloak-admin
+                  key: client_secret
+            - name: GITHUB_REPO
+              value: "EmmaKnijn/ma-nca"
+            - name: GITHUB_WORKSTATION_WORKFLOW
+              value: "workstation-provisioning.yml"
+            - name: GITHUB_PROVISIONER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hr-portal-github-provisioner
+                  key: token
+                  optional: true
+            - name: CORS_ORIGINS
+              value: "https://hr.innovatech.arpa,http://hr.innovatech.arpa"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          volumeMounts:
+            - name: freeipa-ca
+              mountPath: /etc/ipa/ca.crt
+              subPath: ca.crt
+              readOnly: true
+      volumes:
+        - name: freeipa-ca
+          secret:
+            secretName: svc-portal-freeipa
+            items:
+              - key: ca.crt
+                path: ca.crt
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hr-portal-frontend
+  namespace: hr-portal
+  labels:
+    app: hr-portal-frontend
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: hr-portal-frontend
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hr-portal-frontend
+  namespace: hr-portal
+  labels:
+    app: hr-portal-frontend
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: hr-portal-frontend
+  template:
+    metadata:
+      labels:
+        app: hr-portal-frontend
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+      containers:
+        - name: frontend
+          image: ghcr.io/emmaknijn/ma-nca/hr-portal-frontend:main
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: frontend-config
+              mountPath: /usr/share/nginx/html/config.json
+              subPath: config.json
+              readOnly: true
+      volumes:
+        - name: frontend-config
+          configMap:
+            name: hr-portal-frontend-config

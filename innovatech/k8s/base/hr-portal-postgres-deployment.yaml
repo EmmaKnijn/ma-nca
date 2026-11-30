@@ -1,0 +1,83 @@
+# Dedicated PostgreSQL 16 StatefulSet for the HR Portal in namespace `hr-portal`.
+# Out-of-band Secret required before apply (never commit):
+#   - hr-portal-db-secret (keys: username, password, database_url)
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hr-portal-postgres
+  namespace: hr-portal
+  labels:
+    app: hr-portal-db
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+  selector:
+    app: hr-portal-db
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hr-portal-postgres
+  namespace: hr-portal
+  labels:
+    app: hr-portal-db
+spec:
+  serviceName: hr-portal-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hr-portal-db
+  template:
+    metadata:
+      labels:
+        app: hr-portal-db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: "hr_portal"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: hr-portal-db-secret
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hr-portal-db-secret
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d hr_portal"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: db-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: longhorn-retain
+        resources:
+          requests:
+            storage: 20Gi

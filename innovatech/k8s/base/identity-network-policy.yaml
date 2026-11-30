@@ -6,6 +6,7 @@
 #   - hr-portal-backend (`hr-portal` ns)                            -> keycloak:8080,8443
 #   - keycloak (`identity` ns)                                      -> FreeIPA primary/replica (192.168.106.211/32, .212/32):636,443
 #   - keycloak (`identity` ns)                                      -> postgres-db (`production` ns, app: db):5432
+#   - keycloak (`identity` ns)                                      <-> keycloak (`identity` ns):7800 (Infinispan/JGroups cluster mesh)
 #
 # CAVEAT: ingress-nginx runs with hostNetwork: true, so its traffic leaves the
 # pod network entirely and arrives as if it came from the node's own IP. Most
@@ -150,3 +151,33 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-cluster-mesh
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 7800
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 7800

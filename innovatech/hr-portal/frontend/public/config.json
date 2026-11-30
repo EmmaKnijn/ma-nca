@@ -1,0 +1,6 @@
+{
+  "keycloakUrl": "https://keycloak.innovatech.arpa",
+  "keycloakRealm": "innovatech",
+  "keycloakClientId": "hr-portal",
+  "apiBaseUrl": ""
+}
