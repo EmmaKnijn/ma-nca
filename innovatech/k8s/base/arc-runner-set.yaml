@@ -194,7 +194,7 @@ metadata:
     actions.github.com/cleanup-kubernetes-mode-role-name: arc-runner-set-gha-rs-kube-mode
     actions.github.com/cleanup-kubernetes-mode-service-account-name: arc-runner-set-gha-rs-kube-mode
 spec:
-  githubConfigUrl: https://github.com/myorg/myrepo
+  githubConfigUrl: https://github.com/EmmaKnijn/ma-nca
   githubConfigSecret: pre-defined-secret
   runnerScaleSetName: arc-runner-set
   maxRunners: 10
@@ -202,6 +202,8 @@ spec:
 
   template:
     spec:
+      securityContext:
+        fsGroup: 1001
       restartPolicy: Never
       serviceAccountName: arc-runner-set-gha-rs-kube-mode
       containers:
