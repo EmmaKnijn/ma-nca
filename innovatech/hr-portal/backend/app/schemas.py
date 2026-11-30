@@ -1,9 +1,20 @@
+import re
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.freeipa import ROLE_GROUP_RE
+
+# Allow internal/private TLDs (.internal, .local, .arpa) rejected by email-validator's EmailStr
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(value: str) -> str:
+    cleaned = value.strip().lower()
+    if len(cleaned) > 255 or not EMAIL_RE.match(cleaned):
+        raise ValueError("Invalid email address format (expected user@domain.tld).")
+    return cleaned
 
 
 def _validate_roles(roles: list[str]) -> list[str]:
@@ -36,11 +47,16 @@ class RoleGroupResponse(BaseModel):
 class EmployeeCreateRequest(BaseModel):
     first_name: str = Field(min_length=1, max_length=120)
     last_name: str = Field(min_length=1, max_length=120)
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=255)
     department: str = Field(default="", max_length=120)
     job_title: str = Field(default="", max_length=120)
     roles: list[str] = Field(default_factory=list)
     provision_workstation: bool = False
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email(v)
 
     @field_validator("roles")
     @classmethod
@@ -51,10 +67,17 @@ class EmployeeCreateRequest(BaseModel):
 class EmployeeUpdateRequest(BaseModel):
     first_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
-    email: Optional[EmailStr] = None
+    email: Optional[str] = Field(default=None, min_length=3, max_length=255)
     department: Optional[str] = Field(default=None, max_length=120)
     job_title: Optional[str] = Field(default=None, max_length=120)
     roles: Optional[list[str]] = None
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return _validate_email(v)
 
     @field_validator("roles")
     @classmethod

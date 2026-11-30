@@ -514,6 +514,7 @@ export function App() {
             ) : (
               <form onSubmit={handleOnboardSubmit}>
                 <h3>Onboard New Employee</h3>
+                {error && <div className="alert alert-error">{error}</div>}
                 <div className="form-grid">
                   <div className="form-field">
                     <label>First Name</label>

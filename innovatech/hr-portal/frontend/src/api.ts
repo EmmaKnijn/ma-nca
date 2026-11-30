@@ -34,8 +34,19 @@ async function apiRequest<T>(
   if (!resp.ok) {
     let detail = `Request failed (HTTP ${resp.status})`;
     try {
-      const errBody = (await resp.json()) as { detail?: string };
-      if (errBody.detail) detail = errBody.detail;
+      const errBody = (await resp.json()) as {
+        detail?: string | Array<{ msg?: string; loc?: Array<string | number> }>;
+      };
+      if (typeof errBody.detail === "string") {
+        detail = errBody.detail;
+      } else if (Array.isArray(errBody.detail)) {
+        detail = errBody.detail
+          .map((item) => {
+            const field = item.loc ? item.loc[item.loc.length - 1] : null;
+            return field ? `${String(field)}: ${item.msg ?? "invalid value"}` : (item.msg ?? "invalid value");
+          })
+          .join("; ");
+      }
     } catch {
       // keep generic error
     }
