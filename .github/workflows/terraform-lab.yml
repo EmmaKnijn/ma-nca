@@ -37,6 +37,8 @@ jobs:
       TF_VAR_pm_api_token: ${{ secrets.PM_API_TOKEN }}
       TF_VAR_vm_user_password: ${{ secrets.VM_USER_PASSWORD }}
       TF_VAR_vm_user_ssh_key: ${{ secrets.VM_USER_SSH_KEY }}
+      TF_VAR_pm_ssh_username: ${{ secrets.PM_SSH_USERNAME || 'root' }}
+      TF_VAR_pm_ssh_private_key: ${{ secrets.PM_SSH_PRIVATE_KEY }}
 
     steps:
       - name: Checkout repository

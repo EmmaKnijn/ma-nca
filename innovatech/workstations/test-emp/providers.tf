@@ -14,7 +14,10 @@ provider "proxmox" {
   insecure  = true
 
   ssh {
-    agent    = true
-    username = "root"
+    # CI authenticates with a dedicated key (PM_SSH_PRIVATE_KEY secret);
+    # locally an empty key falls back to the SSH agent.
+    agent       = var.pm_ssh_private_key == ""
+    username    = var.pm_ssh_username
+    private_key = var.pm_ssh_private_key == "" ? null : var.pm_ssh_private_key
   }
 }
