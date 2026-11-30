@@ -77,3 +77,16 @@ variable "workstation_gateway" {
   description = "IPv4 gateway when using a static address (ignored when workstation_ip_address == 'dhcp')"
   default     = "192.168.106.1"
 }
+
+variable "pm_ssh_username" {
+  description = "SSH user on the Proxmox host (used by the provider for snippet uploads)"
+  type        = string
+  default     = "root"
+}
+
+variable "pm_ssh_private_key" {
+  description = "PEM private key for the Proxmox SSH user; empty falls back to the local SSH agent"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
