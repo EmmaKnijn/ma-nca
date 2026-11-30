@@ -147,6 +147,50 @@ data:
             "subComponents": {
               "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
                 {
+                  "name": "username",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["username"],
+                    "ldap.attribute": ["uid"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "first name",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["firstName"],
+                    "ldap.attribute": ["givenName"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "last name",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["lastName"],
+                    "ldap.attribute": ["sn"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "email",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["email"],
+                    "ldap.attribute": ["mail"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["false"]
+                  }
+                },
+                {
                   "name": "freeipa-groups",
                   "providerId": "group-ldap-mapper",
                   "config": {
