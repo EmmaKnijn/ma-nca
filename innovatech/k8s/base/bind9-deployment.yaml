@@ -19,7 +19,7 @@ data:
       };
 
       dnssec-validation auto;
-      validate-except { "innovatech.arpa"; };
+      validate-except { "innovatech.arpa"; "ipa.innovatech.internal"; "106.168.192.in-addr.arpa"; };
 
       listen-on { any; };
       listen-on-v6 { any; };
@@ -44,10 +44,32 @@ data:
       notify no;
     };
 
+    # Forward authoritative FreeIPA zone to the FreeIPA primary and replica.
+    # Transitional: bind9 may be retired once all lab clients point directly to
+    # FreeIPA integrated DNS (192.168.106.211, 192.168.106.212).
+    zone "ipa.innovatech.internal" {
+      type forward;
+      forward only;
+      forwarders {
+        192.168.106.211;
+        192.168.106.212;
+      };
+    };
+
+    # Forward VLAN 106 reverse lookups to FreeIPA DNS for PTR resolution.
+    zone "106.168.192.in-addr.arpa" {
+      type forward;
+      forward only;
+      forwarders {
+        192.168.106.211;
+        192.168.106.212;
+      };
+    };
+
   db.innovatech.arpa: |
     $TTL    604800
     @       IN      SOA     ns1.innovatech.arpa. admin.innovatech.arpa. (
-                              2026091004 ; Serial
+                              2026112601 ; Serial
                                   604800 ; Refresh
                                    86400 ; Retry
                                  2419200 ; Expire

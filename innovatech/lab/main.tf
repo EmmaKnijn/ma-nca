@@ -14,7 +14,7 @@ resource "random_string" "token_secret" {
 locals {
   control_plane_ip = "192.168.106.201"
   k8s_token        = "${random_string.token_id.result}.${random_string.token_secret.result}"
-  k8s_version      = "v1.31" 
+  k8s_version      = "v1.31"
 
   k8s_nodes = {
     "node1" = {
@@ -107,7 +107,7 @@ resource "proxmox_virtual_environment_vm" "debian13_template" {
 }
 
 resource "proxmox_virtual_environment_vm" "k8s_cluster" {
-  for_each  = local.k8s_nodes
+  for_each = local.k8s_nodes
 
   name      = each.value.name
   node_name = "pve"
@@ -167,7 +167,7 @@ resource "proxmox_virtual_environment_vm" "k8s_cluster" {
     dns {
       servers = ["1.1.1.1", "8.8.8.8"]
     }
-    
-  user_data_file_id = proxmox_virtual_environment_file.k8s_node_config[each.key].id
+
+    user_data_file_id = proxmox_virtual_environment_file.k8s_node_config[each.key].id
   }
 }

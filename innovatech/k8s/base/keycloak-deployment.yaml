@@ -1,0 +1,231 @@
+# Keycloak 26 HA Deployment (2 replicas) in namespace `identity` (NFR-06, NFR-07).
+#
+# Out-of-band Secrets required in namespace `identity` before apply (never commit):
+#   - freeipa-ca                (key: ca.crt)
+#   - keycloak-ldap-bind        (keys: bind_dn, bind_password)
+#   - keycloak-db-secret        (keys: username, password)
+#   - keycloak-bootstrap-admin  (keys: username, password)
+#   - keycloak-admin-clients    (key: portal_backend_admin_secret)
+#
+# Database: uses a dedicated `keycloak` database on postgres.production.svc.cluster.local:5432.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: identity
+  labels:
+    app: keycloak
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+  selector:
+    app: keycloak
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-discovery
+  namespace: identity
+  labels:
+    app: keycloak
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: jgroups
+      port: 7800
+      targetPort: 7800
+  selector:
+    app: keycloak
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: identity
+  labels:
+    app: keycloak
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: keycloak
+                topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      initContainers:
+        # Render secret placeholders into an ephemeral emptyDir without exposing secrets in ConfigMaps.
+        - name: render-realm-import
+          image: python:3.12-alpine
+          command:
+            - python3
+            - -c
+            - |
+              import json, os, pathlib
+              src = pathlib.Path("/templates/realm-innovatech.json.tmpl").read_text(encoding="utf-8")
+              ldap_pw = os.environ["KEYCLOAK_LDAP_BIND_PASSWORD"]
+              client_secret = os.environ["PORTAL_BACKEND_ADMIN_SECRET"]
+              # JSON-escape values safely by slicing quotes off json.dumps
+              src = src.replace("__KEYCLOAK_LDAP_BIND_PASSWORD__", json.dumps(ldap_pw)[1:-1])
+              src = src.replace("__PORTAL_BACKEND_ADMIN_SECRET__", json.dumps(client_secret)[1:-1])
+              json.loads(src)  # Fail fast if rendered JSON is invalid
+              out = pathlib.Path("/import/realm-innovatech.json")
+              out.write_text(src, encoding="utf-8")
+              os.chmod(out, 0o600)
+          env:
+            - name: KEYCLOAK_LDAP_BIND_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-ldap-bind
+                  key: bind_password
+            - name: PORTAL_BACKEND_ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin-clients
+                  key: portal_backend_admin_secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: realm-template
+              mountPath: /templates
+              readOnly: true
+            - name: realm-import
+              mountPath: /import
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.0.7
+          args:
+            - start
+            - --import-realm
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9000
+            - name: jgroups
+              containerPort: 7800
+          env:
+            - name: KC_DB
+              value: "postgres"
+            - name: KC_DB_URL
+              value: "jdbc:postgresql://postgres.production.svc.cluster.local:5432/keycloak"
+            - name: KC_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-db-secret
+                  key: username
+            - name: KC_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-db-secret
+                  key: password
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-bootstrap-admin
+                  key: username
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-bootstrap-admin
+                  key: password
+            - name: KC_HOSTNAME
+              value: "http://keycloak.innovatech.arpa"
+            - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+              value: "true"
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: "xforwarded"
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_METRICS_ENABLED
+              value: "true"
+            - name: KC_CACHE
+              value: "ispn"
+            - name: KC_CACHE_STACK
+              value: "kubernetes"
+            - name: JAVA_OPTS_APPEND
+              value: "-Djgroups.dns.query=keycloak-discovery.identity.svc.cluster.local"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: 9000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 9000
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 9000
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            # Keycloak 26 automatically loads PEM/CRT files in /opt/keycloak/conf/truststores/
+            - name: freeipa-ca
+              mountPath: /opt/keycloak/conf/truststores/freeipa-ca.crt
+              subPath: ca.crt
+              readOnly: true
+            - name: realm-import
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: freeipa-ca
+          secret:
+            secretName: freeipa-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: realm-template
+          configMap:
+            name: keycloak-realm-config
+        - name: realm-import
+          emptyDir:
+            medium: Memory

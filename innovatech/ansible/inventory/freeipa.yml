@@ -1,0 +1,21 @@
+---
+# Separate inventory for FreeIPA servers so existing Kubernetes playbooks
+# (site.yml and update-nodes.yml, which target `hosts: all` against
+# inventory/hosts.yml) remain completely untouched.
+all:
+  children:
+    freeipa:
+      children:
+        freeipa_primary:
+          hosts:
+            ehv2-prod-ipa-0001:
+              ansible_host: 192.168.106.211
+              freeipa_fqdn: ehv2-prod-ipa-0001.ipa.innovatech.internal
+        freeipa_replica:
+          hosts:
+            ehv2-prod-ipa-0002:
+              ansible_host: 192.168.106.212
+              freeipa_fqdn: ehv2-prod-ipa-0002.ipa.innovatech.internal
+  vars:
+    ansible_user: user
+    ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new'

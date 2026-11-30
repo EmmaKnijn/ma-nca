@@ -1,0 +1,214 @@
+# Secret-free Keycloak realm import template for Innovatech (REQ-NCA-P3-05, FR-13, FR-15).
+#
+# Placeholders `${KEYCLOAK_LDAP_BIND_PASSWORD}` and `${PORTAL_BACKEND_ADMIN_SECRET}`
+# are injected at pod startup by an initContainer reading out-of-band Secrets
+# (`keycloak-ldap-bind` and `keycloak-admin-clients`) into an ephemeral emptyDir.
+# Never put real passwords or client secrets in this ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-config
+  namespace: identity
+data:
+  realm-innovatech.json.tmpl: |
+    {
+      "realm": "innovatech",
+      "displayName": "Innovatech Identity",
+      "enabled": true,
+      "sslRequired": "none",
+      "registrationAllowed": false,
+      "resetPasswordAllowed": false,
+      "editUsernameAllowed": false,
+      "loginWithEmailAllowed": false,
+      "duplicateEmailsAllowed": false,
+      "rememberMe": false,
+      "accessTokenLifespan": 300,
+      "ssoSessionIdleTimeout": 1800,
+      "ssoSessionMaxLifespan": 28800,
+      "revokeRefreshToken": true,
+      "refreshTokenMaxReuse": 0,
+      "clients": [
+        {
+          "clientId": "hr-portal",
+          "name": "Innovatech HR Portal",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "implicitFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": false,
+          "rootUrl": "https://hr.innovatech.arpa",
+          "baseUrl": "/",
+          "redirectUris": [
+            "https://hr.innovatech.arpa/*",
+            "http://hr.innovatech.arpa/*"
+          ],
+          "webOrigins": [
+            "https://hr.innovatech.arpa",
+            "http://hr.innovatech.arpa"
+          ],
+          "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "post.logout.redirect.uris": "https://hr.innovatech.arpa/*##http://hr.innovatech.arpa/*"
+          },
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "consentRequired": false,
+              "config": {
+                "full.path": "false",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true",
+                "claim.name": "groups"
+              }
+            },
+            {
+              "name": "hr-portal-backend-audience",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.custom.audience": "hr-portal-backend",
+                "id.token.claim": "false",
+                "access.token.claim": "true"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "portal-backend-admin",
+          "name": "HR Portal Backend Session Revocation Client",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "__PORTAL_BACKEND_ADMIN_SECRET__",
+          "standardFlowEnabled": false,
+          "implicitFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": true,
+          "fullScopeAllowed": false
+        }
+      ],
+      "users": [
+        {
+          "username": "service-account-portal-backend-admin",
+          "enabled": true,
+          "serviceAccountClientId": "portal-backend-admin",
+          "clientRoles": {
+            "realm-management": [
+              "query-users",
+              "manage-users"
+            ]
+          }
+        }
+      ],
+      "components": {
+        "org.keycloak.storage.UserStorageProvider": [
+          {
+            "name": "freeipa-ldap",
+            "providerId": "ldap",
+            "config": {
+              "enabled": ["true"],
+              "priority": ["0"],
+              "vendor": ["rhds"],
+              "connectionUrl": [
+                "ldaps://ehv2-prod-ipa-0001.ipa.innovatech.internal:636 ldaps://ehv2-prod-ipa-0002.ipa.innovatech.internal:636"
+              ],
+              "useTruststoreSpi": ["ldapsOnly"],
+              "connectionPooling": ["false"],
+              "connectionTimeout": ["5000"],
+              "readTimeout": ["10000"],
+              "authType": ["simple"],
+              "bindDn": [
+                "uid=keycloak-ldap,cn=sysaccounts,cn=etc,dc=ipa,dc=innovatech,dc=internal"
+              ],
+              "bindCredential": ["__KEYCLOAK_LDAP_BIND_PASSWORD__"],
+              "editMode": ["READ_ONLY"],
+              "importEnabled": ["true"],
+              "syncRegistrations": ["false"],
+              "usersDn": ["cn=users,cn=accounts,dc=ipa,dc=innovatech,dc=internal"],
+              "usernameLDAPAttribute": ["uid"],
+              "rdnLDAPAttribute": ["uid"],
+              "uuidLDAPAttribute": ["ipaUniqueID"],
+              "userObjectClasses": ["inetOrgPerson, organizationalPerson, person, top"],
+              "customUserSearchFilter": ["(!(nsAccountLock=TRUE))"],
+              "cachePolicy": ["NO_CACHE"],
+              "searchScope": ["1"],
+              "pagination": ["true"],
+              "batchSizeForSync": ["1000"],
+              "changedSyncPeriod": ["300"],
+              "fullSyncPeriod": ["86400"]
+            },
+            "subComponents": {
+              "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
+                {
+                  "name": "username",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["username"],
+                    "ldap.attribute": ["uid"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "first name",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["firstName"],
+                    "ldap.attribute": ["givenName"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "last name",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["lastName"],
+                    "ldap.attribute": ["sn"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["true"]
+                  }
+                },
+                {
+                  "name": "email",
+                  "providerId": "user-attribute-ldap-mapper",
+                  "config": {
+                    "user.model.attribute": ["email"],
+                    "ldap.attribute": ["mail"],
+                    "read.only": ["true"],
+                    "always.read.value.from.ldap": ["true"],
+                    "is.mandatory.in.ldap": ["false"]
+                  }
+                },
+                {
+                  "name": "freeipa-groups",
+                  "providerId": "group-ldap-mapper",
+                  "config": {
+                    "groups.dn": ["cn=groups,cn=accounts,dc=ipa,dc=innovatech,dc=internal"],
+                    "group.name.ldap.attribute": ["cn"],
+                    "group.object.classes": ["ipausergroup, groupOfNames"],
+                    "membership.ldap.attribute": ["member"],
+                    "membership.attribute.type": ["DN"],
+                    "membership.user.ldap.attribute": ["uid"],
+                    "mode": ["READ_ONLY"],
+                    "user.roles.retrieve.strategy": ["LOAD_GROUPS_BY_MEMBER_ATTRIBUTE"],
+                    "drop.non.existing.groups.during.sync": ["true"],
+                    "preserve.group.inheritance": ["false"]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }

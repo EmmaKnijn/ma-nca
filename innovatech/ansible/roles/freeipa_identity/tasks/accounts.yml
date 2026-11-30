@@ -1,0 +1,189 @@
+---
+# ==============================================================================
+# Role: freeipa_identity — Least-Privilege Service Accounts & Sysaccount
+# ==============================================================================
+# Accounts created here (Section 4 & 5.2, NFR-03):
+#   - svc-portal       : user lifecycle + group membership limited to employees & role-*
+#   - svc-provisioner  : host add/delete + HBAC rule lifecycle
+#   - keycloak-ldap    : read-only LDAP bind sysaccount (zero write rights)
+# ==============================================================================
+- name: Verify FreeIPA admin password is provided
+  ansible.builtin.assert:
+    that:
+      - freeipa_admin_password is defined and (freeipa_admin_password | length) >= 8
+    fail_msg: "freeipa_admin_password must be passed via CI secrets / extra-vars."
+    quiet: true
+  no_log: true
+
+- name: Authenticate admin Kerberos ticket for permission verification and sysaccount check
+  ansible.builtin.command:
+    argv:
+      - kinit
+      - admin
+    stdin: "{{ freeipa_admin_password }}"
+  changed_when: false
+  no_log: true
+
+# Spec 5.2 guard: verify every built-in permission exists on this FreeIPA release
+# before attempting to bind it to custom privileges.
+- name: Verify configured built-in RBAC permission names exist on this FreeIPA server
+  ansible.builtin.command:
+    argv:
+      - ipa
+      - permission-show
+      - "{{ item }}"
+  loop: "{{ freeipa_portal_builtin_permissions + freeipa_provisioner_builtin_permissions }}"
+  changed_when: false
+
+- name: Create scoped group-membership permission for svc-portal (employees and role-* only)
+  freeipa.ansible_freeipa.ipapermission:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_portal_custom_permission_name }}"
+    right:
+      - read
+      - write
+    attrs:
+      - member
+    extra_target_filter:
+      - "{{ freeipa_portal_custom_permission_targetfilter }}"
+    object_type: group
+    state: present
+  no_log: true
+
+- name: Create least-privilege privilege for svc-portal
+  freeipa.ansible_freeipa.ipaprivilege:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_portal_privilege_name }}"
+    description: "User lifecycle and employee/role group membership management for HR Portal"
+    permission: "{{ freeipa_portal_builtin_permissions + [freeipa_portal_custom_permission_name] }}"
+    state: present
+  no_log: true
+
+- name: Create least-privilege privilege for svc-provisioner
+  freeipa.ansible_freeipa.ipaprivilege:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_provisioner_privilege_name }}"
+    description: "Host lifecycle and per-employee HBAC management for provisioning workflow"
+    permission: "{{ freeipa_provisioner_builtin_permissions }}"
+    state: present
+  no_log: true
+
+- name: Create RBAC role for svc-portal
+  freeipa.ansible_freeipa.iparole:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_portal_role_name }}"
+    description: "Least-privilege role for HR Portal backend (svc-portal)"
+    privilege:
+      - "{{ freeipa_portal_privilege_name }}"
+    state: present
+  no_log: true
+
+- name: Create RBAC role for svc-provisioner
+  freeipa.ansible_freeipa.iparole:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_provisioner_role_name }}"
+    description: "Least-privilege role for employee VM provisioner (svc-provisioner)"
+    privilege:
+      - "{{ freeipa_provisioner_privilege_name }}"
+    state: present
+  no_log: true
+
+- name: Ensure svc-portal service account exists (D11 JSON-RPC password auth, no OTP)
+  freeipa.ansible_freeipa.ipauser:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: svc-portal
+    first: Portal
+    last: ServiceAccount
+    shell: /sbin/nologin
+    userauthtype:
+      - password
+    password: "{{ freeipa_svc_portal_password | default(omit) }}"
+    passwordexpiration: "{{ freeipa_service_account_password_expiration }}"
+    update_password: on_create
+    state: present
+  no_log: true
+
+- name: Ensure svc-provisioner service account exists (password auth, no OTP)
+  freeipa.ansible_freeipa.ipauser:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: svc-provisioner
+    first: Provisioner
+    last: ServiceAccount
+    shell: /sbin/nologin
+    userauthtype:
+      - password
+    password: "{{ freeipa_svc_provisioner_password | default(omit) }}"
+    passwordexpiration: "{{ freeipa_service_account_password_expiration }}"
+    update_password: on_create
+    state: present
+  no_log: true
+
+- name: Add service accounts to service-accounts group
+  freeipa.ansible_freeipa.ipagroup:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: service-accounts
+    action: member
+    user:
+      - svc-portal
+      - svc-provisioner
+    state: present
+  no_log: true
+
+- name: Assign svc-portal to its least-privilege RBAC role
+  freeipa.ansible_freeipa.iparole:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_portal_role_name }}"
+    action: member
+    user:
+      - svc-portal
+    state: present
+  no_log: true
+
+- name: Assign svc-provisioner to its least-privilege RBAC role
+  freeipa.ansible_freeipa.iparole:
+    ipaadmin_password: "{{ freeipa_admin_password }}"
+    name: "{{ freeipa_provisioner_role_name }}"
+    action: member
+    user:
+      - svc-provisioner
+    state: present
+  no_log: true
+
+# Read-only LDAP bind sysaccount for Keycloak (cannot modify directory objects)
+- name: Check whether keycloak-ldap sysaccount already exists
+  ansible.builtin.command:
+    cmd: ipa sysaccount-show keycloak-ldap
+  register: freeipa_keycloak_sysaccount_check
+  changed_when: false
+  failed_when: false
+
+- name: Create read-only keycloak-ldap sysaccount if absent
+  ansible.builtin.command:
+    argv:
+      - ipa
+      - sysaccount-add
+      - keycloak-ldap
+      - --password
+    stdin: "{{ freeipa_keycloak_ldap_password }}\n{{ freeipa_keycloak_ldap_password }}\n"
+  when:
+    - freeipa_keycloak_sysaccount_check.rc != 0
+    - freeipa_keycloak_ldap_password is defined
+    - (freeipa_keycloak_ldap_password | length) >= 12
+  changed_when: true
+  no_log: true
+
+- name: Warn if keycloak-ldap sysaccount does not exist and password was not supplied
+  ansible.builtin.debug:
+    msg: >-
+      keycloak-ldap sysaccount does not exist yet. Provide freeipa_keycloak_ldap_password
+      (>= 12 chars) via extra-vars to create it, or run 'ipa sysaccount-add keycloak-ldap --random'
+      out-of-band on the primary server.
+  when:
+    - freeipa_keycloak_sysaccount_check.rc != 0
+    - freeipa_keycloak_ldap_password is not defined or (freeipa_keycloak_ldap_password | length) < 12
+
+- name: Destroy temporary admin Kerberos ticket
+  ansible.builtin.command:
+    cmd: kdestroy -A
+  changed_when: false
+  failed_when: false

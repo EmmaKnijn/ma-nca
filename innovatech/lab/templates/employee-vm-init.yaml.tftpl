@@ -1,0 +1,107 @@
+#cloud-config
+# ==============================================================================
+# Employee Workstation Cloud-Init Template — Fedora 45 KDE + FreeIPA (REQ-NCA-P3-03/04)
+# ==============================================================================
+# Interface contract (consumed by the separate per-employee Terraform stack;
+# do NOT add per-employee VMs to innovatech/lab state):
+#
+#   hostname      (string)            Short hostname (e.g. "emp-a1b2c3d4-ws01")
+#   fqdn          (string)            Fully qualified hostname matching `ipa host-add <fqdn> --random`
+#   domain        (string)            FreeIPA DNS domain (e.g. "ipa.innovatech.internal")
+#   realm         (string)            Kerberos realm in UPPERCASE (e.g. "IPA.INNOVATECH.INTERNAL")
+#   ipa_servers   (list(string))      FreeIPA server FQDNs [primary, replica]
+#   ipa_otp       (string, sensitive) One-time host enrolment password from `ipa host-add --random`
+#   password      (string, sensitive) Break-glass local admin user password (variable MUST be sensitive = true)
+#   ssh_key       (string, sensitive) Break-glass local admin SSH public key (variable MUST be sensitive = true)
+#
+# Base image: Fedora 45 Cloud Base Generic (template VM 9002), upgraded on first
+# boot with KDE Plasma Workspaces (@kde-desktop-environment) + SDDM.
+# Access control: svc-provisioner creates a per-employee HBAC rule (service: sshd)
+# granting only the assigned employee login access to this host.
+# ==============================================================================
+
+hostname: ${hostname}
+fqdn: ${fqdn}
+prefer_fqdn_over_hostname: true
+manage_etc_hosts: false
+
+package_update: true
+packages:
+  - ca-certificates
+  - chrony
+  - freeipa-client
+  - openssh-server
+  - qemu-guest-agent
+
+users:
+  - name: user
+    plain_text_passwd: ${password}
+    lock_passwd: false
+    groups: [wheel]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ${ssh_key}
+
+write_files:
+  # Stored in tmpfs (/run) with 0600 permissions and shredded immediately after enrolment.
+  - path: /run/ipa-otp
+    owner: root:root
+    permissions: "0600"
+    content: |
+      ${ipa_otp}
+
+  - path: /usr/local/sbin/enrol-freeipa.sh
+    owner: root:root
+    permissions: "0700"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+
+      OTP_FILE="/run/ipa-otp"
+      cleanup() {
+        if [ -f "$OTP_FILE" ]; then
+          shred -u "$OTP_FILE" 2>/dev/null || rm -f "$OTP_FILE"
+        fi
+      }
+      trap cleanup EXIT
+
+      if [ -f /etc/ipa/default.conf ]; then
+        echo "Host is already enrolled in FreeIPA; skipping."
+        exit 0
+      fi
+
+      if [ ! -s "$OTP_FILE" ]; then
+        echo "FreeIPA OTP file is missing or empty." >&2
+        exit 1
+      fi
+
+      # Read OTP without echoing it to stdout/stderr or cloud-init logs.
+      IFS= read -r IPA_OTP < "$OTP_FILE"
+
+      ipa-client-install \
+        --unattended \
+        --hostname="${fqdn}" \
+        --domain="${domain}" \
+        --realm="${realm}" \
+%{ for srv in ipa_servers ~}
+        --server="${srv}" \
+%{ endfor ~}
+        --password="$IPA_OTP" \
+        --mkhomedir \
+        --no-ntp \
+        --force-join
+
+      unset IPA_OTP
+
+runcmd:
+  - systemctl enable --now qemu-guest-agent
+  - systemctl enable --now chronyd
+  - hostnamectl set-hostname ${fqdn}
+  - /usr/local/sbin/enrol-freeipa.sh
+  - rm -f /usr/local/sbin/enrol-freeipa.sh
+  - systemctl enable --now sssd
+  - systemctl restart sshd
+  - dnf -y install @kde-desktop-environment
+  - systemctl set-default graphical.target
+  - systemctl start display-manager.service

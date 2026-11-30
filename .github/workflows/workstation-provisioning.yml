@@ -1,0 +1,200 @@
+name: 'Employee Workstation Provisioning'
+
+# Triggered via GitHub Actions workflow_dispatch by the HR Portal backend (or manually).
+# Uses the least-privilege `svc-provisioner` FreeIPA account (host + HBAC rights only)
+# and an isolated per-employee Terraform state (never touches innovatech/lab state).
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Provision or decommission the employee workstation'
+        required: true
+        type: choice
+        options:
+          - 'provision'
+          - 'decommission'
+      employee_uid:
+        description: 'Employee FreeIPA UID (format: emp-<8 hex chars>)'
+        required: true
+        type: string
+      workstation_hostname:
+        description: 'Short workstation hostname (format: emp-<8 hex chars>-ws01)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  workstation:
+    name: 'Workstation Lifecycle (${{ inputs.action }})'
+    runs-on: arc-runner-set
+    env:
+      FREEIPA_PRIMARY: ehv2-prod-ipa-0001.ipa.innovatech.internal
+      FREEIPA_DOMAIN: ipa.innovatech.internal
+      FREEIPA_SVC_PROVISIONER_PASSWORD: ${{ secrets.FREEIPA_SVC_PROVISIONER_PASSWORD }}
+      FREEIPA_CA_CERT_B64: ${{ secrets.FREEIPA_CA_CERT_B64 }}
+      TF_VAR_pm_api_url: ${{ secrets.PM_API_URL }}
+      TF_VAR_pm_api_token: ${{ secrets.PM_API_TOKEN }}
+      TF_VAR_vm_user_password: ${{ secrets.VM_USER_PASSWORD }}
+      TF_VAR_vm_user_ssh_key: ${{ secrets.VM_USER_SSH_KEY }}
+      TF_VAR_workstation_hostname: ${{ inputs.workstation_hostname }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate workflow inputs strictly
+        env:
+          EMP_UID: ${{ inputs.employee_uid }}
+          WS_HOST: ${{ inputs.workstation_hostname }}
+        run: |
+          if [[ ! "${EMP_UID}" =~ ^emp-[0-9a-f]{8}$ ]]; then
+            echo "::error::Invalid employee_uid format (expected emp-<8 hex chars>)"
+            exit 1
+          fi
+          if [[ ! "${WS_HOST}" =~ ^emp-[0-9a-f]{8}-ws[0-9]{2}$ ]]; then
+            echo "::error::Invalid workstation_hostname format (expected emp-<8 hex chars>-wsNN)"
+            exit 1
+          fi
+          if [[ "${WS_HOST}" != "${EMP_UID}"-ws* ]]; then
+            echo "::error::workstation_hostname must match employee_uid prefix"
+            exit 1
+          fi
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.5'
+
+      - name: Write FreeIPA CA bundle for TLS verification
+        run: |
+          printf '%s' "${FREEIPA_CA_CERT_B64}" | base64 -d > /tmp/ipa-ca.crt
+          chmod 0644 /tmp/ipa-ca.crt
+
+      - name: Pre-create FreeIPA host, OTP, and per-employee HBAC rule (provision)
+        if: inputs.action == 'provision'
+        env:
+          EMP_UID: ${{ inputs.employee_uid }}
+          WS_HOST: ${{ inputs.workstation_hostname }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request, ssl, http.cookiejar
+
+          server = os.environ["FREEIPA_PRIMARY"]
+          domain = os.environ["FREEIPA_DOMAIN"]
+          emp_uid = os.environ["EMP_UID"]
+          ws_host = os.environ["WS_HOST"]
+          fqdn = f"{ws_host}.{domain}"
+          hbac_name = f"hbac-{ws_host}"
+          pw = os.environ["FREEIPA_SVC_PROVISIONER_PASSWORD"]
+
+          ctx = ssl.create_default_context(cafile="/tmp/ipa-ca.crt")
+          cj = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(
+              urllib.request.HTTPSHandler(context=ctx),
+              urllib.request.HTTPCookieProcessor(cj),
+          )
+          referer = f"https://{server}/ipa"
+
+          login_req = urllib.request.Request(
+              f"https://{server}/ipa/session/login_password",
+              data=urllib.parse.urlencode({"user": "svc-provisioner", "password": pw}).encode(),
+              headers={"Referer": referer, "Content-Type": "application/x-www-form-urlencoded"},
+          )
+          opener.open(login_req, timeout=15).read()
+
+          def rpc(method, args, opts=None):
+              body = json.dumps({"method": method, "params": [args, {**(opts or {}), "version": "2.251"}], "id": 0}).encode()
+              req = urllib.request.Request(
+                  f"https://{server}/ipa/session/json",
+                  data=body,
+                  headers={"Referer": referer, "Content-Type": "application/json", "Accept": "application/json"},
+              )
+              data = json.loads(opener.open(req, timeout=15).read().decode())
+              return data
+
+          host_res = rpc("host_add", [fqdn], {"random": True, "force": True})
+          if host_res.get("error"):
+              # If host already exists, rotate OTP cleanly
+              host_res = rpc("host_mod", [fqdn], {"random": True})
+              if host_res.get("error"):
+                  raise SystemExit(f"FreeIPA host error: {host_res['error']}")
+
+          otp = host_res["result"]["result"]["randompassword"]
+          print(f"::add-mask::{otp}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"TF_VAR_ipa_otp={otp}\n")
+
+          # Idempotently create per-employee HBAC rule
+          rpc("hbacrule_add", [hbac_name], {"description": f"Workstation access for {emp_uid}"})
+          rpc("hbacrule_add_user", [hbac_name], {"user": [emp_uid]})
+          rpc("hbacrule_add_host", [hbac_name], {"host": [fqdn]})
+          rpc("hbacrule_add_service", [hbac_name], {"hbacsvc": ["sshd", "plasmalogin", "sddm", "systemd-user"]})
+          print(f"Configured FreeIPA host {fqdn} and HBAC rule {hbac_name}.")
+          PY
+
+      - name: Apply per-employee workstation Terraform stack
+        if: inputs.action == 'provision'
+        working-directory: innovatech/workstations/test-emp
+        run: |
+          terraform init -input=false
+          terraform apply -auto-approve -input=false -state="terraform-${{ inputs.employee_uid }}.tfstate"
+
+      - name: Destroy per-employee workstation Terraform stack
+        if: inputs.action == 'decommission'
+        working-directory: innovatech/workstations/test-emp
+        run: |
+          terraform init -input=false
+          if [ -f "terraform-${{ inputs.employee_uid }}.tfstate" ]; then
+            TF_VAR_ipa_otp="unused-on-destroy" terraform destroy -auto-approve -input=false -state="terraform-${{ inputs.employee_uid }}.tfstate"
+          else
+            echo "No local state file found for ${{ inputs.employee_uid }}; continuing to FreeIPA cleanup."
+          fi
+
+      - name: Remove FreeIPA HBAC rule and host (decommission)
+        if: inputs.action == 'decommission'
+        env:
+          WS_HOST: ${{ inputs.workstation_hostname }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.parse, urllib.request, ssl, http.cookiejar
+
+          server = os.environ["FREEIPA_PRIMARY"]
+          domain = os.environ["FREEIPA_DOMAIN"]
+          ws_host = os.environ["WS_HOST"]
+          fqdn = f"{ws_host}.{domain}"
+          hbac_name = f"hbac-{ws_host}"
+          pw = os.environ["FREEIPA_SVC_PROVISIONER_PASSWORD"]
+
+          ctx = ssl.create_default_context(cafile="/tmp/ipa-ca.crt")
+          cj = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(
+              urllib.request.HTTPSHandler(context=ctx),
+              urllib.request.HTTPCookieProcessor(cj),
+          )
+          referer = f"https://{server}/ipa"
+
+          login_req = urllib.request.Request(
+              f"https://{server}/ipa/session/login_password",
+              data=urllib.parse.urlencode({"user": "svc-provisioner", "password": pw}).encode(),
+              headers={"Referer": referer, "Content-Type": "application/x-www-form-urlencoded"},
+          )
+          opener.open(login_req, timeout=15).read()
+
+          def rpc(method, args, opts=None):
+              body = json.dumps({"method": method, "params": [args, {**(opts or {}), "version": "2.251"}], "id": 0}).encode()
+              req = urllib.request.Request(
+                  f"https://{server}/ipa/session/json",
+                  data=body,
+                  headers={"Referer": referer, "Content-Type": "application/json", "Accept": "application/json"},
+              )
+              return json.loads(opener.open(req, timeout=15).read().decode())
+
+          rpc("hbacrule_del", [hbac_name], {})
+          rpc("host_del", [fqdn], {"updatedns": True})
+          print(f"Removed FreeIPA HBAC rule {hbac_name} and host {fqdn}.")
+          PY
+
+      - name: Cleanup temporary CA file
+        if: always()
+        run: rm -f /tmp/ipa-ca.crt
