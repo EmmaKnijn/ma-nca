@@ -142,6 +142,10 @@ spec:
             cidr: 192.168.106.0/24
         - ipBlock:
             cidr: 10.1.6.0/24
+        - ipBlock:
+            cidr: 172.30.0.0/16
+        - ipBlock:
+            cidr: 192.168.254.0/24
       ports:
         - protocol: UDP
           port: 53
