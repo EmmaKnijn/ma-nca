@@ -119,8 +119,8 @@ class EmployeeOnboardResponse(BaseModel):
     employee: EmployeeResponse
     temporary_password: str
     password_notice: str = (
-        "This one-time initial password is NOT stored by the HR Portal and expires immediately on first login. "
-        "Deliver it out-of-band; the employee must rotate it and enrol a FreeIPA TOTP token."
+        "This initial password is NOT stored by the HR Portal and is valid for 90 days. "
+        "Deliver it out-of-band so the employee can log in to their workstation and rotate it in FreeIPA."
     )
     workstation_dispatch: Optional[dict[str, str]] = None
 

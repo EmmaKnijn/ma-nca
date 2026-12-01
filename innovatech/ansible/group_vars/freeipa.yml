@@ -61,11 +61,12 @@ freeipa_firewall_ports:
   - "464/udp"
   - "636/tcp"
 
-# Second factor authentication (D6 — FreeIPA OTP for human users)
+# Second factor authentication (D6 — disabled for lab use; password-only)
+# Switch back to ["otp"] only when enforcing mandatory FreeIPA OTP.
 # Service accounts (svc-portal, svc-provisioner) explicitly override userauth_type
 # to ["password"] so non-interactive API authentication (D11) is not blocked by OTP.
 freeipa_default_user_auth_types:
-  - "otp"
+  - "password"
 
 # Password policy & Kerberos ticket lifetimes (FR-05, NFR-09)
 # REVIEW NOTE: Ticket lifetime defaults to FreeIPA's 24h (86400s). Because

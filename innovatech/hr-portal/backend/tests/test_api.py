@@ -293,3 +293,50 @@ def test_freeipa_client_failover_to_replica(monkeypatch):
     assert roles == [{"name": "role-dev", "description": "Dev"}]
     assert any("ipa1.example.internal" in u for u in calls)
     assert any("ipa2.example.internal" in u for u in calls)
+
+
+def test_freeipa_create_user_sets_future_password_expiration(monkeypatch):
+    settings = Settings(
+        freeipa_servers="ipa1.example.internal",
+        freeipa_username="svc-portal",
+        freeipa_password="test-password-1234",
+        freeipa_ca_cert="/etc/ssl/certs/ca-certificates.crt",
+    )
+    captured: list[dict[str, Any]] = []
+
+    class FakeHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url: str, **kwargs):
+            if url.endswith("/ipa/session/login_password"):
+                return httpx.Response(200, request=httpx.Request("POST", url))
+            captured.append(kwargs["json"])
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={"result": {"value": "emp-12345678"}, "error": None},
+            )
+
+    monkeypatch.setattr(httpx, "Client", FakeHttpClient)
+    ipa = FreeIPAClient(settings)
+    ipa.create_user(
+        uid="emp-12345678",
+        first_name="Jane",
+        last_name="Doe",
+        email="jane.doe@innovatech.internal",
+        job_title="Engineer",
+        temp_password="TempPassword!2026#",
+    )
+
+    assert len(captured) == 1
+    assert captured[0]["method"] == "user_add"
+    opts = captured[0]["params"][1]
+    setattr_vals = opts.get("setattr") or []
+    assert any(v.startswith("krbpasswordexpiration=") and v.endswith("Z") for v in setattr_vals)

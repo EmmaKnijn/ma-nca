@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import logging
 import re
 import secrets
@@ -20,8 +21,9 @@ class FreeIPAError(RuntimeError):
 def generate_temp_password(length: int = 20) -> str:
     """Generate a CSPRNG initial password satisfying FreeIPA policy (>=12 chars, >=3 classes).
 
-    FreeIPA immediately marks admin/svc-portal-set passwords as expired so the
-    employee must rotate it on first login.
+    create_user() sets krbpasswordexpiration to +90 days (matching global_policy) so
+    employees can log straight into their Fedora KDE workstations without hitting
+    the FreeIPA/krb5 expired-password kadmin/changepw issue.
     """
     if length < 16:
         length = 16
@@ -136,11 +138,13 @@ class FreeIPAClient:
         job_title: str,
         temp_password: str,
     ) -> dict[str, Any]:
+        expiration = (datetime.now(timezone.utc) + timedelta(days=90)).strftime("%Y%m%d%H%M%SZ")
         opts: dict[str, Any] = {
             "givenname": first_name,
             "sn": last_name,
             "mail": email,
             "userpassword": temp_password,
+            "setattr": [f"krbpasswordexpiration={expiration}"],
         }
         if job_title:
             opts["title"] = job_title
