@@ -42,7 +42,7 @@ resource "proxmox_virtual_environment_vm" "workstation_template" {
   }
 
   disk {
-    datastore_id = "local-lvm"
+    datastore_id = "iscsi-lvm"
     file_id      = proxmox_virtual_environment_download_file.fedora45_cloud_image.id
     interface    = "scsi0"
     iothread     = true
@@ -56,7 +56,7 @@ resource "proxmox_virtual_environment_vm" "workstation_template" {
   scsi_hardware = "virtio-scsi-single"
 
   initialization {
-    datastore_id = "local-lvm"
+    datastore_id = "iscsi-lvm"
     ip_config {
       ipv4 {
         address = "dhcp"
