@@ -15,9 +15,10 @@
 #   ssh_key       (string, sensitive) Break-glass local admin SSH public key (variable MUST be sensitive = true)
 #
 # Base image: Fedora 45 Cloud Base Generic (template VM 9002), upgraded on first
-# boot with KDE Plasma Workspaces (@kde-desktop-environment) + SDDM.
-# Access control: svc-provisioner creates a per-employee HBAC rule (service: sshd)
-# granting only the assigned employee login access to this host.
+# boot with KDE Plasma Workspaces (kde-desktop-environment) + SDDM.
+# Access control: svc-provisioner creates a per-employee HBAC rule (services:
+# sshd, login, sddm, systemd-user) granting only the assigned employee login
+# access to this host.
 # ==============================================================================
 
 hostname: ${hostname}
@@ -102,6 +103,7 @@ runcmd:
   - rm -f /usr/local/sbin/enrol-freeipa.sh
   - systemctl enable --now sssd
   - systemctl restart sshd
-  - dnf -y install @kde-desktop-environment
+  - dnf -y group install kde-desktop-environment
+  - systemctl enable sddm
   - systemctl set-default graphical.target
   - systemctl start display-manager.service
